@@ -1941,6 +1941,43 @@ def lade_daten():
         if "points" not in p: p["points"] = 0
         if "completed_challenges" not in p: p["completed_challenges"] = []
         if "solved_quizzes" not in p: p["solved_quizzes"] = []
+        
+        # --- Datenbereinigung: Doppelte Trainings-Einträge durch falsches Datumsformat verschmelzen ---
+        if "training" in p:
+            cleaned_training = {}
+            for t in p["training"]:
+                raw_date = str(t.get("date", "")).strip()
+                norm_date = raw_date
+                if raw_date:
+                    try:
+                        if "." in raw_date:
+                            from datetime import datetime
+                            norm_date = datetime.strptime(raw_date, "%d.%m.%Y").strftime("%Y-%m-%d")
+                        elif len(raw_date) == 10 and raw_date[2] == "-":
+                            from datetime import datetime
+                            norm_date = datetime.strptime(raw_date, "%d-%m-%Y").strftime("%Y-%m-%d")
+                    except ValueError:
+                        pass
+                
+                t_type = str(t.get("type", "")).strip()
+                key = (norm_date, t_type)
+                
+                if key not in cleaned_training:
+                    cleaned_training[key] = {"date": norm_date, "type": t_type, "present": t.get("present", False), "note": t.get("note", "")}
+                else:
+                    # Falls bei einem Duplikat Anwesenheit hinterlegt war, behalten wir diese
+                    if t.get("present"):
+                        cleaned_training[key]["present"] = True
+                    
+                    # Notizen aus beiden Einträgen zusammenführen, ohne sie zu doppeln
+                    existing_note = cleaned_training[key].get("note", "")
+                    new_note = t.get("note", "")
+                    if new_note and new_note not in existing_note:
+                        cleaned_training[key]["note"] = (existing_note + " | " + new_note).strip(" | ")
+            
+            p["training"] = list(cleaned_training.values())
+        # -----------------------------------------------------------------------------------------------
+
         if p["role"] == "Spieler" and "base_pac" not in p:
             pos_main = p["positions"][0] if p["positions"] else "ZM"
             if pos_main in ["TW"]: p["base_pac"], p["base_sho"], p["base_pas"], p["base_dri"], p["base_def"], p["base_phy"] = 62, 30, 60, 58, 85, 60
