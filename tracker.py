@@ -2696,8 +2696,9 @@ if selected_tab == "🔍 Spieler-Profile":
                 mixed_muster[attr] /= gewichte_summe
 
         # 2. Reale Leistungs-Punkte mit flacherer Zuwachskurve
-        gesamt_tr = len(p.get("training", []))
-        anw_tr = len([t for t in p.get("training", []) if t.get("present")])
+        nur_echte_trainings = [t for t in p.get("training", []) if str(t.get("type", "")).strip().lower() == "training"]
+        gesamt_tr = len(nur_echte_trainings)
+        anw_tr = len([t for t in nur_echte_trainings if t.get("present")])
         tr_quote = (anw_tr / gesamt_tr * 100) if gesamt_tr > 0 else 60
 
         bonus_leistung = (
@@ -2810,9 +2811,13 @@ if selected_tab == "🔍 Spieler-Profile":
             st.plotly_chart(fig_radar, use_container_width=True, config={'displayModeBar': False})
             
             st.markdown("### 📈 Formkurve (Letzte 5 Einheiten)")
-            tr_history = p.get("training", [])
+            # Nur echte Trainingseinheiten filtern
+            tr_history = [t for t in p.get("training", []) if str(t.get("type", "")).strip().lower() == "training"]
             if tr_history:
-                last_5 = tr_history[-5:]
+                # Nach Datum sortieren, um chronologische Fehler aus dem Import auszugleichen
+                tr_history_sorted = sorted(tr_history, key=lambda x: x.get("date", ""))
+                last_5 = tr_history_sorted[-5:]
+                
                 chart_data = pd.DataFrame({
                     "Datum": [t.get("date", f"E-{i+1}") for i, t in enumerate(last_5)],
                     "Status": [100 if t["present"] else 0 for t in last_5]
