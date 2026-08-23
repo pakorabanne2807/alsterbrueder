@@ -4145,6 +4145,21 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
     with p_tab_db:
         st.markdown("#### 🗂️ Gespeicherte Übungssammlung")
         
+        db_exercises_offline = st.session_state.data.get("exercises", [])
+        if db_exercises_offline:
+            # Übungen nach Phase sortieren, damit der Offline-Katalog übersichtlich bleibt
+            sortierte_uebungen = sorted(db_exercises_offline, key=lambda x: x.get("phase", ""))
+            offline_html = generiere_druck_html("Gesamter Übungskatalog (Offline)", datetime.now().strftime("%d.%m.%Y"), sortierte_uebungen)
+            
+            st.download_button(
+                label="📥 Gesamten Katalog für Offline-Nutzung herunterladen (HTML)",
+                data=offline_html,
+                file_name=f"Alsterbrueder_Offline_Katalog_{datetime.now().strftime('%Y-%m-%d')}.html",
+                mime="text/html"
+            )
+            st.caption("💡 Lade diese Datei auf dein Handy herunter. Du kannst sie dort jederzeit im Browser öffnen – komplett ohne Internet!")
+            st.write("")
+        
         with st.expander("➕ Eigene Übung manuell anlegen (Offline-Modus)", expanded=False):
             with st.form("neue_uebung_form"):
                 u_name = st.text_input("Name der Übung:")
@@ -4289,4 +4304,4 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
 # --- TAB 9: LIGA-ZENTRALE ---
 if selected_tab == "🏆 Liga-Tabelle":
     st.subheader("🏆 Liga-Zentrale (U12 Bezirksliga 36)")
-    st.link_button("🌐 Offizielle fussball.de Tabelle öffnen", "[https://www.fussball.de/spieltagsuebersicht/u12-bzl-36-fruehjahr-bezirksebene-hamburg-d-junioren-bezirksliga-d-junioren-saison2526-hamburg/-/staffel/0306E7FA78000005VS5489BUVV5FEO72-G#!/](https://www.fussball.de/spieltagsuebersicht/u12-bzl-36-fruehjahr-bezirksebene-hamburg-d-junioren-bezirksliga-d-junioren-saison2526-hamburg/-/staffel/0306E7FA78000005VS5489BUVV5FEO72-G#!/)", type="primary")
+    st.link_button("🌐 Offizielle fussball.de Tabelle öffnen", "[https://www.fussball.de/spieltagsuebersicht/u13-bzl-04-herbst-bezirksebene-hamburg-d-junioren-bezirksliga-d-junioren-saison2627-hamburg/-/staffel/031G9LF3S4000005VS5489BTVVG7L386-G#!/](https://www.fussball.de/spieltagsuebersicht/u13-bzl-04-herbst-bezirksebene-hamburg-d-junioren-bezirksliga-d-junioren-saison2627-hamburg/-/staffel/031G9LF3S4000005VS5489BTVVG7L386-G#!/)", type="primary")
