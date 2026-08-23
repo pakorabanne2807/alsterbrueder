@@ -4303,5 +4303,5 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
         render_ki_anpassen_bereich(gemini_key)
 # --- TAB 9: LIGA-ZENTRALE ---
 if selected_tab == "🏆 Liga-Tabelle":
-    st.subheader("🏆 Liga-Zentrale (U12 Bezirksliga 36)")
-    st.link_button("🌐 Offizielle fussball.de Tabelle öffnen", "[https://www.fussball.de/spieltagsuebersicht/u13-bzl-04-herbst-bezirksebene-hamburg-d-junioren-bezirksliga-d-junioren-saison2627-hamburg/-/staffel/031G9LF3S4000005VS5489BTVVG7L386-G#!/](https://www.fussball.de/spieltagsuebersicht/u13-bzl-04-herbst-bezirksebene-hamburg-d-junioren-bezirksliga-d-junioren-saison2627-hamburg/-/staffel/031G9LF3S4000005VS5489BTVVG7L386-G#!/)", type="primary")
+    st.subheader("🏆 Liga-Zentrale (U13 Bezirksliga 04)")
+    st.link_button("🌐 Offizielle fussball.de Tabelle öffnen", "https://www.fussball.de/spieltagsuebersicht/u13-bzl-04-herbst-bezirksebene-hamburg-d-junioren-bezirksliga-d-junioren-saison2627-hamburg/-/staffel/031G9LF3S4000005VS5489BTVVG7L386-G#!/", type="primary")
