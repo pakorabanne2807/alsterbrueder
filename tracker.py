@@ -3760,7 +3760,7 @@ if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
 
     if "duo_pitch_html" in st.session_state:
         st.info("💡 **Taktikboard aktiv:** Du kannst Spieler-Karten jetzt frei zwischen Startelf, Ersatzbänken und allen Teams hin- und herschieben!")
-        st.components.v1.html(st.session_state.duo_pitch_html, height=470)
+        st.components.v1.html(st.session_state.duo_pitch_html, height=850, scrolling=True)
     else: 
         st.warning("Aufstellung muss berechnet werden.")
 
