@@ -2196,10 +2196,10 @@ def berechne_statistiken(spieler, erlaubte_typen=None):
 def generiere_duo_pitch_html(t_blau, b_blau_list, layout_blau, t_gelb, b_gelb_list, layout_gelb):
     html_code = f"""
     <style>
-    .duo-container {{ display: flex; gap: 10px; justify-content: center; align-items: flex-start; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow-x: auto; padding: 10px 0; flex-wrap: wrap; }}
-    .team-section {{ display: flex; gap: 8px; align-items: flex-start; background: #ffffff; padding: 10px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }}
+    .duo-container {{ display: flex; gap: 10px; justify-content: flex-start; align-items: flex-start; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow-x: auto; padding: 10px 10px; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; }}
+    .team-section {{ display: flex; gap: 8px; align-items: flex-start; background: #ffffff; padding: 10px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); min-width: max-content; }}
     .team-title {{ font-size: 14px; font-weight: bold; margin-bottom: 8px; text-align: center; color: #1e293b; }}
-    .field {{ width: 270px; height: 380px; background-color: #2e7d32; background-image: linear-gradient(#388e3c 50%, #2e7d32 50%); background-size: 100% 40px; border: 4px solid #ffffff; border-radius: 8px; position: relative; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }}
+    .field {{ width: 250px; height: 350px; background-color: #2e7d32; background-image: linear-gradient(#388e3c 50%, #2e7d32 50%); background-size: 100% 40px; border: 4px solid #ffffff; border-radius: 8px; position: relative; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }}
     .field::before {{ content: ''; position: absolute; top: 50%; left: 0; width: 100%; height: 2px; background: rgba(255,255,255,0.5); }}
     .center-circle {{ position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; border: 2px solid rgba(255,255,255,0.5); border-radius: 50%; transform: translate(-50%, -50%); }}
     .slot {{ position: absolute; width: 68px; height: 42px; border: 1px dashed rgba(255,255,255,0.35); border-radius: 5px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; }}
@@ -2207,7 +2207,7 @@ def generiere_duo_pitch_html(t_blau, b_blau_list, layout_blau, t_gelb, b_gelb_li
     .player {{ width: 64px; height: 38px; background: #facc15; color: #1e3a8a; border: 1px solid #eab308; border-radius: 4px; font-size: 10px; font-weight: bold; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: move; box-shadow: 0 2px 4px rgba(0,0,0,0.25); padding: 1px; box-sizing: border-box; line-height: 1.1; }}
     .player .nr {{ font-size: 8px; color: #ffffff; background: #1e3a8a; padding: 0px 3px; border-radius: 2px; margin-bottom: 1px; }}
     .player .name-text {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }}
-    .bench {{ width: 110px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); height: 380px; box-sizing: border-box; display: flex; flex-direction: column; }}
+    .bench {{ width: 110px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); height: 350px; box-sizing: border-box; display: flex; flex-direction: column; }}
     .bench-title {{ font-size: 11px; font-weight: bold; color: #64748b; text-align: center; margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }}
     .bench-zone {{ flex: 1; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; min-height: 100px; }}
     </style>
@@ -3763,8 +3763,11 @@ if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
         def name_mit_fuss(x):
             return f"{kurzes_namensformat(x['name'], alle_kader_namen)} {'(L)' if x.get('foot') == 'Links' else '(R)'}"
             
-        b_blau_list = [f'<div class="player" id="bBlau_{i}" draggable="true" ondragstart="drag(event)">{"#"+x["nr"] if x["nr"] else ""}<span class="name-text">{name_mit_fuss(x)}</span></div>' for i, x in enumerate(bench_blau)]
-        b_gelb_list = [f'<div class="player" id="bGelb_{i}" draggable="true" ondragstart="drag(event)">{"#"+x["nr"] if x["nr"] else ""}<span class="name-text">{name_mit_fuss(x)}</span></div>' for i, x in enumerate(bench_gelb)]
+        def nr_span(x):
+            return f'<span class="nr">#{x["nr"]}</span>' if x["nr"] else ""
+            
+        b_blau_list = [f'<div class="player" id="bBlau_{i}" draggable="true" ondragstart="drag(event)">{nr_span(x)}<span class="name-text">{name_mit_fuss(x)}</span></div>' for i, x in enumerate(bench_blau)]
+        b_gelb_list = [f'<div class="player" id="bGelb_{i}" draggable="true" ondragstart="drag(event)">{nr_span(x)}<span class="name-text">{name_mit_fuss(x)}</span></div>' for i, x in enumerate(bench_gelb)]
         
         st.session_state.duo_pitch_html = generiere_duo_pitch_html(
             t_blau, "".join(b_blau_list), gewaehltes_layout_blau,
