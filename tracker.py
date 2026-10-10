@@ -2218,12 +2218,25 @@ def generiere_duo_pitch_html(t_blau, b_blau_list, layout_blau, t_gelb, b_gelb_li
         ev.preventDefault();
         var data = ev.dataTransfer.getData("text");
         var draggedEl = document.getElementById(data);
+        if (!draggedEl) return;
+        
+        var sourceParent = draggedEl.parentNode;
         var target = ev.target;
-        if (target.classList.contains('player') || target.parentNode.classList.contains('player')) {{
-            var slot = target.closest('.slot') || target.closest('.bench-zone');
-            if (slot) slot.appendChild(draggedEl);
-        }} else if (target.classList.contains('slot') || target.classList.contains('bench-zone')) {{
-            target.appendChild(draggedEl);
+        
+        // Prüfen, ob das Ziel ein anderer Spieler ist
+        var targetPlayer = target.closest('.player');
+        
+        if (targetPlayer && targetPlayer !== draggedEl) {{
+            // Plätze tauschen
+            var targetParent = targetPlayer.parentNode;
+            sourceParent.appendChild(targetPlayer);
+            targetParent.appendChild(draggedEl);
+        }} else {{
+            // In einen leeren Bereich ablegen
+            var dropZone = target.closest('.slot') || target.closest('.bench-zone');
+            if (dropZone) {{
+                dropZone.appendChild(draggedEl);
+            }}
         }}
     }}
     </script>
