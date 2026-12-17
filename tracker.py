@@ -1,4 +1,5 @@
 import base64
+import hmac
 import io
 import json
 import os
@@ -18,6 +19,71 @@ st.set_page_config(
     page_icon="⚽", 
     layout="wide"
 )
+
+# --- HTML-ANZEIGE (Taktikboard, FUT-Karten, Skizzen) ---
+def zeige_html(html_code, height):
+    """Zeigt eigenes HTML an. Nutzt st.iframe (neue Streamlit-Versionen)
+    und fällt bei älteren Versionen automatisch auf components.html zurück."""
+    if hasattr(st, "iframe"):
+        st.iframe(html_code, height=height)
+    else:
+        import streamlit.components.v1 as components
+        components.html(html_code, height=height, scrolling=True)
+
+# --- MODERNES DESIGN (Vereinsfarben Blau/Gold) ---
+st.markdown("""
+<style>
+    .block-container { padding-top: 3.5rem; max-width: 1400px; }
+
+    /* Kopfzeile */
+    .fca-header {
+        display: flex; align-items: center; gap: 16px;
+        padding: 18px 24px; margin-bottom: 14px; border-radius: 16px;
+        background: linear-gradient(120deg, #0f1f4d 0%, #1e3a8a 60%, #2f4fb5 100%);
+        color: #ffffff; box-shadow: 0 8px 24px rgba(15, 31, 77, 0.18);
+    }
+    .fca-badge {
+        width: 52px; height: 52px; border-radius: 50%; background: #facc15;
+        display: flex; align-items: center; justify-content: center; font-size: 28px;
+        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25); flex-shrink: 0;
+    }
+    .fca-title { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.3px; line-height: 1.15; }
+    .fca-sub { font-size: 0.9rem; opacity: 0.85; }
+    .fca-mode {
+        margin-left: auto; padding: 4px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+        background: rgba(250, 204, 21, 0.18); border: 1px solid rgba(250, 204, 21, 0.6); color: #fde68a;
+    }
+
+    /* Navigation als Pillen statt Auswahlpunkte */
+    .st-key-fca_nav div[role="radiogroup"] { gap: 6px 8px; flex-wrap: wrap; }
+    .st-key-fca_nav div[role="radiogroup"] label:has(input[type="radio"]) {
+        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 999px;
+        padding: 5px 14px; margin: 0; cursor: pointer; transition: all 0.15s ease;
+    }
+    .st-key-fca_nav div[role="radiogroup"] label:has(input[type="radio"]):hover { border-color: #1e3a8a; }
+    /* runde Auswahlpunkte ausblenden (neue und ältere Streamlit-Versionen) */
+    .st-key-fca_nav div[role="radiogroup"] label div:has(+ [data-testid="stMarkdownContainer"]) { display: none; }
+    .st-key-fca_nav div[role="radiogroup"] > label > div:first-child:not(:has([data-testid="stMarkdownContainer"])) { display: none; }
+    .st-key-fca_nav div[role="radiogroup"] label:has(input:checked) { background: #1e3a8a; border-color: #1e3a8a; }
+    .st-key-fca_nav div[role="radiogroup"] label:has(input:checked) p { color: #ffffff; font-weight: 600; }
+
+    /* Überschriften, Karten, Buttons */
+    h2, h3 { color: #0f1f4d; }
+    [data-testid="stMetric"] {
+        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 16px;
+    }
+    [data-testid="stExpander"] details, [data-testid="stForm"] { border-radius: 12px; background: #ffffff; }
+    .stButton > button, .stDownloadButton > button { border-radius: 10px; font-weight: 600; }
+    [data-testid="stSidebar"] { border-right: 1px solid #e2e8f0; }
+
+    /* Handy */
+    @media (max-width: 640px) {
+        .fca-header { padding: 14px 16px; }
+        .fca-title { font-size: 1.25rem; }
+        .fca-mode { display: none; }
+    }
+</style>
+""", unsafe_allow_html=True)
 
 # --- RESPONSIVE SVG-VORSCHAU FÜR SKIZZEN ---
 def render_svg_responsive(svg_code, height=340):
@@ -40,7 +106,7 @@ def render_svg_responsive(svg_code, height=340):
         {svg_code}
     </div>
     """
-    st.components.v1.html(html_wrapper, height=height, scrolling=False)
+    zeige_html(html_wrapper, height=height)
 
 # --- VIEWER FÜR EIGENE TAKTIK-SKIZZEN (JSON) ---
 def render_taktik_viewer(json_str, height=390):
@@ -199,7 +265,7 @@ def render_taktik_viewer(json_str, height=390):
     </body>
     </html>
     """
-    st.components.v1.html(html_code, height=height)
+    zeige_html(html_code, height=height)
 
 # --- JSON ZU SVG KONVERTER FÜR DRUCKANSICHT ---
 def json_zu_svg(json_str):
@@ -1376,7 +1442,7 @@ def render_html5_taktikboard():
     </body>
     </html>
     """
-    st.components.v1.html(html_code, height=580)
+    zeige_html(html_code, height=580)
 
 # --- INTELLIGENTER JSON-SLICER ---
 def extract_json_array(text):
@@ -1995,9 +2061,21 @@ def _cloud_sync_worker(payload_str, url):
 
 # --- PFEILSCHNELLE SPEICHERFUNKTION ---
 def speichere_daten(data):
+    # Schutz: niemals eine leere Spielerliste über vorhandene Daten schreiben
+    if not data.get("players"):
+        try:
+            _c = sqlite3.connect(DB_FILE)
+            _row = _c.execute('SELECT data FROM store WHERE id="main"').fetchone()
+            _c.close()
+            if _row and json.loads(_row[0]).get("players"):
+                st.error("❌ Speichern abgebrochen: Die Spielerliste ist leer, in der Datenbank sind aber Spieler gespeichert. Bitte lade die Seite neu.")
+                return False
+        except Exception:
+            pass
+
     lade_daten.clear()
     berechne_statistiken.clear()
-    
+
     st.session_state.data = data
     payload_str = json.dumps(data, ensure_ascii=False)
     
@@ -2006,19 +2084,30 @@ def speichere_daten(data):
     
     # 1. Cloud-Speicherung (JSONBin)
     if jsonbin_key and jsonbin_id:
-        def _save_to_jsonbin(payload_dict, key, bin_id):
-            try:
-                url = f"https://api.jsonbin.io/v3/b/{bin_id}"
-                headers = {
-                    "X-Master-Key": key,
-                    "Content-Type": "application/json"
-                }
-                requests.put(url, json=payload_dict, headers=headers, timeout=15)
-            except Exception as e:
-                print(f"Hintergrund-Speicherfehler JSONBin: {e}")
-        
-        # Im Hintergrund speichern, damit die App reaktionsschnell bleibt
-        threading.Thread(target=_save_to_jsonbin, args=(data, jsonbin_key, jsonbin_id), daemon=True).start()
+        # Direkt speichern (nicht im Hintergrund), damit ein Fehler sichtbar gemeldet werden kann
+        cloud_fehler = None
+        try:
+            antwort = requests.put(
+                f"https://api.jsonbin.io/v3/b/{jsonbin_id}",
+                json=data,
+                headers={"X-Master-Key": jsonbin_key, "Content-Type": "application/json"},
+                timeout=8,
+            )
+            if antwort.status_code != 200:
+                cloud_fehler = f"Code {antwort.status_code}"
+        except Exception as e:
+            cloud_fehler = f"nicht erreichbar ({type(e).__name__})"
+
+        if cloud_fehler:
+            # Meldung merken, damit sie auch nach dem Neuladen der Seite sichtbar bleibt
+            st.session_state["cloud_speicherfehler"] = (
+                f"{datetime.now().strftime('%H:%M')} Uhr: Cloud-Speicherung fehlgeschlagen ({cloud_fehler}). "
+                "Die Daten sind nur lokal gesichert und gehen beim nächsten Neustart der App verloren. "
+                "Bitte prüfe die Internetverbindung und speichere erneut."
+            )
+            st.warning("⚠️ " + st.session_state["cloud_speicherfehler"])
+        else:
+            st.session_state.pop("cloud_speicherfehler", None)
 
     # 2. Lokales Backup (SQLite & File) - zur Sicherheit weiterhin aktiv
     try:
@@ -2051,6 +2140,48 @@ nur_spieler = [p for p in st.session_state.data["players"] if p.get("role", "Spi
 
 gemini_key = get_background_gemini_key()
 
+# --- STATUS-PRÜFUNGEN (5 Minuten zwischengespeichert, damit nicht jeder Klick eine Webabfrage auslöst) ---
+@st.cache_data(ttl=300, show_spinner=False)
+def pruefe_gemini_key(key):
+    try:
+        r = requests.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            headers={"x-goog-api-key": key},
+            timeout=4,
+        )
+        return r.status_code
+    except requests.exceptions.RequestException:
+        return None
+
+@st.cache_data(ttl=300, show_spinner=False)
+def pruefe_jsonbin(key, bin_id):
+    try:
+        r = requests.get(
+            f"https://api.jsonbin.io/v3/b/{bin_id}/latest",
+            headers={"X-Master-Key": key},
+            timeout=4,
+        )
+        return r.status_code
+    except requests.exceptions.RequestException:
+        return None
+
+# --- LÖSCHSCHUTZ: Zweistufiges Löschen (erst Button, dann "Ja, löschen") ---
+def bestaetige_loeschen(button_key, button_label, container=None):
+    ziel = container if container is not None else st
+    if st.session_state.get("loesch_offen") != button_key:
+        if ziel.button(button_label, key=button_key):
+            st.session_state["loesch_offen"] = button_key
+            st.rerun()
+        return False
+    ziel.warning("Wirklich löschen? Das kann nicht rückgängig gemacht werden.")
+    if ziel.button("✅ Ja, löschen", key=f"{button_key}_ja", type="primary"):
+        st.session_state.pop("loesch_offen", None)
+        return True
+    if ziel.button("Abbrechen", key=f"{button_key}_nein"):
+        st.session_state.pop("loesch_offen", None)
+        st.rerun()
+    return False
+
 # --- SIDEBAR: PASSWORT-SCHUTZ & PERSISTENTER SPIELER LOGIN ---
 with st.sidebar:
     st.markdown("### 🔐 Trainer-Bereich")
@@ -2062,8 +2193,13 @@ with st.sidebar:
     )
     
     # Das Trainer-Passwort wird jetzt sicher aus der secrets.toml geladen
-    richtiges_passwort = get_secret_value("TRAINER_PASSWORD", "fcalster")
-    is_trainer = (passwort_eingabe == richtiges_passwort)
+    # Kein Ersatz-Passwort mehr im Code: Fehlt TRAINER_PASSWORD in den Secrets, ist der Trainer-Modus gesperrt
+    richtiges_passwort = get_secret_value("TRAINER_PASSWORD", "")
+    is_trainer = bool(richtiges_passwort) and hmac.compare_digest(
+        passwort_eingabe.encode("utf-8"), richtiges_passwort.encode("utf-8")
+    )
+    if not richtiges_passwort:
+        st.warning("⚠️ Kein TRAINER_PASSWORD in den Secrets hinterlegt. Der Trainer-Modus ist gesperrt.")
     
     if is_trainer:
         st.success("👨‍🍳 Trainer-Modus aktiv")
@@ -2079,21 +2215,17 @@ with st.sidebar:
                     
                 # --- Live Status-Ampel für den API-Key ---
                 if gemini_key:
-                    try:
-                        # Blitzschneller Check bei Google
-                        test_url = f"https://generativelanguage.googleapis.com/v1beta/models?key={gemini_key}"
-                        test_res = requests.get(test_url, timeout=2)
-                        
-                        if test_res.status_code == 200:
-                            st.success("🟢 API-Key gültig & verbunden!")
-                        elif test_res.status_code == 400:
-                            st.error("🔴 Ungültiges Format (Leerzeichen?)")
-                        elif test_res.status_code == 401:
-                            st.error("🔴 Key abgelehnt (Nicht autorisiert)")
-                        else:
-                            st.warning(f"🟡 Fehler (Code: {test_res.status_code})")
-                    except requests.exceptions.RequestException:
+                    key_status = pruefe_gemini_key(gemini_key)
+                    if key_status == 200:
+                        st.success("🟢 API-Key gültig & verbunden!")
+                    elif key_status == 400:
+                        st.error("🔴 Ungültiges Format (Leerzeichen?)")
+                    elif key_status in (401, 403):
+                        st.error("🔴 Key abgelehnt (Nicht autorisiert)")
+                    elif key_status is None:
                         st.warning("⚪ Keine Internetverbindung")
+                    else:
+                        st.warning(f"🟡 Fehler (Code: {key_status})")
                 else:
                     st.info("⚪ Kein API-Key hinterlegt")
                     
@@ -2104,25 +2236,25 @@ with st.sidebar:
                 jsonbin_id_check = get_secret_value("JSONBIN_ID", "")
                 
                 if jsonbin_key_check and jsonbin_id_check:
-                    try:
-                        test_url = f"https://api.jsonbin.io/v3/b/{jsonbin_id_check}/latest"
-                        headers = {"X-Master-Key": jsonbin_key_check}
-                        test_res = requests.get(test_url, headers=headers, timeout=4)
-                        
-                        if test_res.status_code == 200:
-                            st.success("🟢 JSONBin sicher verbunden! (Kein Datenverlust)")
-                        elif test_res.status_code in [401, 403]:
-                            st.error("🔴 JSONBin-Key abgelehnt (Nicht autorisiert)")
-                        elif test_res.status_code == 404:
-                            st.error("🔴 JSONBin-ID nicht gefunden")
-                        else:
-                            st.warning(f"🟡 Fehler (Code: {test_res.status_code})")
-                    except requests.exceptions.RequestException:
+                    bin_status = pruefe_jsonbin(jsonbin_key_check, jsonbin_id_check)
+                    if bin_status == 200:
+                        st.success("🟢 JSONBin sicher verbunden! (Kein Datenverlust)")
+                    elif bin_status in (401, 403):
+                        st.error("🔴 JSONBin-Key abgelehnt (Nicht autorisiert)")
+                    elif bin_status == 404:
+                        st.error("🔴 JSONBin-ID nicht gefunden")
+                    elif bin_status is None:
                         st.warning("⚪ Keine Internetverbindung")
+                    else:
+                        st.warning(f"🟡 Fehler (Code: {bin_status})")
                 else:
                     st.warning("⚪ Lokaler Speicher aktiv (Nur temporär sicher!)")
     else:
         st.info("👪 Eltern-Modus aktiv")
+
+    # Hinweis, falls das letzte Speichern in der Cloud fehlgeschlagen ist
+    if st.session_state.get("cloud_speicherfehler"):
+        st.error("☁️❌ " + st.session_state["cloud_speicherfehler"])
         
     st.markdown("---")
     st.markdown("### 🏃‍♂️ Spieler-Login")
@@ -2302,7 +2434,21 @@ default_tab = slug_to_tab.get(url_slug, "📊 Übersicht")
 if default_tab not in available_tabs: default_index = 0
 else: default_index = available_tabs.index(default_tab)
 
-selected_tab = st.radio("Navigation", options=available_tabs, index=default_index, horizontal=True, label_visibility="collapsed")
+# --- KOPFZEILE ---
+modus_text = "Trainer-Modus" if is_trainer else ("Spieler-Login" if logged_in_player else "Eltern-Modus")
+st.markdown(f"""
+<div class="fca-header">
+    <div class="fca-badge">⚽</div>
+    <div>
+        <div class="fca-title">FC Alsterbrüder</div>
+        <div class="fca-sub">U13 · Team-Zentrale</div>
+    </div>
+    <div class="fca-mode">{modus_text}</div>
+</div>
+""", unsafe_allow_html=True)
+
+with st.container(key="fca_nav"):
+    selected_tab = st.radio("Navigation", options=available_tabs, index=default_index, horizontal=True, label_visibility="collapsed")
 neuer_slug = tab_slugs[selected_tab]
 
 if st.query_params.get("tab") != neuer_slug:
@@ -2558,7 +2704,8 @@ if selected_tab == "📜 Team-DNA":
         with tr_p4:
             prinzipien_pool = st.session_state.data.get("principles", [])
             st.markdown("##### 🗑️ Einzelne oder ALLE Prinzipien löschen:")
-            if st.button("💥 Alle aktuellen Prinzipien auf einmal löschen (Leerer Neustart)", type="secondary"):
+            alle_prinzipien_ok = st.checkbox("Ich bin sicher, dass ALLE Prinzipien gelöscht werden sollen", key="confirm_del_all_principles")
+            if st.button("💥 Alle aktuellen Prinzipien auf einmal löschen (Leerer Neustart)", type="secondary", disabled=not alle_prinzipien_ok):
                 st.session_state.data["principles"] = []
                 speichere_daten(st.session_state.data)
                 st.toast("🔥 Alle Prinzipien gelöscht!")
@@ -2569,7 +2716,7 @@ if selected_tab == "📜 Team-DNA":
                 col_d1, col_d2 = st.columns([4, 1])
                 pos_info = ", ".join(p.get("positions", ["Alle"]))
                 col_d1.write(f"**[{p['id']}] {p['title']}** (`{p.get('category','-')}` | `{pos_info}`)")
-                if col_d2.button("🗑️ Löschen", key=f"del_p_{p['id']}"):
+                if bestaetige_loeschen(f"del_p_{p['id']}", "🗑️ Löschen", col_d2):
                     st.session_state.data["principles"] = [x for x in prinzipien_pool if x["id"] != p["id"]]
                     speichere_daten(st.session_state.data)
                     st.toast("🗑️ Prinzip gelöscht!")
@@ -2680,7 +2827,7 @@ if selected_tab == "📐 Standards":
                 for s in standards_list:
                     col_sa, col_sb = st.columns([4, 1])
                     col_sa.write(f"**[{s['id']}] {s['title']}** (`{s.get('type', '-')}` | Signal: `{s.get('signal', '-')}`)")
-                    if col_sb.button("🗑️ Löschen", key=f"del_std_{s['id']}"):
+                    if bestaetige_loeschen(f"del_std_{s['id']}", "🗑️ Löschen", col_sb):
                         st.session_state.data["standards"] = [x for x in standards_list if x["id"] != s["id"]]
                         speichere_daten(st.session_state.data)
                         st.toast("🗑️ Variante gelöscht!")
@@ -2835,7 +2982,7 @@ if selected_tab == "🔍 Spieler-Profile":
         
         c_card, c_right = st.columns([1, 2])
         with c_card:
-            st.components.v1.html(card_html, height=360)
+            zeige_html(card_html, height=360)
             st.markdown("##### 🎖️ Erfolge & Auszeichnungen:")
             if stats["Badges"]:
                 st.write(" ".join([f"`{b}`" for b in stats["Badges"]]))
@@ -3055,7 +3202,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                                     st.toast("🎉 Challenge erfolgreich aktualisiert!", icon="✏️")
                                     st.rerun()
                                     
-                            if st.button("🗑️ Challenge aus Katalog löschen", key=f"del_c_{c['id']}"):
+                            if bestaetige_loeschen(f"del_c_{c['id']}", "🗑️ Challenge aus Katalog löschen"):
                                 st.session_state.data["challenge_pool"] = [x for x in challenge_katalog if x["id"] != c["id"]]
                                 st.session_state.data["active_challenge_ids"] = [x for x in active_ch_ids if x != c["id"]]
                                 speichere_daten(st.session_state.data)
@@ -3242,7 +3389,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                                     st.toast("🎉 Frage erfolgreich aktualisiert!", icon="✏️")
                                     st.rerun()
                                     
-                            if st.button("🗑️ Frage aus Katalog löschen", key=f"del_q_{q['id']}"):
+                            if bestaetige_loeschen(f"del_q_{q['id']}", "🗑️ Frage aus Katalog löschen"):
                                 st.session_state.data["quiz_pool"] = [x for x in master_katalog if x["id"] != q["id"]]
                                 st.session_state.data["active_quiz_ids"] = [x for x in aktive_ids if x != q["id"]]
                                 speichere_daten(st.session_state.data)
@@ -3776,7 +3923,7 @@ if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
 
     if "duo_pitch_html" in st.session_state:
         st.info("💡 **Taktikboard aktiv:** Du kannst Spieler-Karten jetzt frei zwischen Startelf, Ersatzbänken und allen Teams hin- und herschieben!")
-        st.components.v1.html(st.session_state.duo_pitch_html, height=850, scrolling=True)
+        zeige_html(st.session_state.duo_pitch_html, height=850)
     else: 
         st.warning("Aufstellung muss berechnet werden.")
 
@@ -3877,7 +4024,8 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
         except Exception as e: st.error(f"Fehler: {e}")
 
     st.write(""); st.divider(); st.markdown("### ⚠️ Gefahrenzone")
-    if st.button("💥 Alle Trainingsdaten unwiderruflich löschen", type="secondary"):
+    alle_trainings_ok = st.checkbox("Ich bin sicher, dass ALLE Trainingsdaten gelöscht werden sollen", key="confirm_del_all_training")
+    if st.button("💥 Alle Trainingsdaten unwiderruflich löschen", type="secondary", disabled=not alle_trainings_ok):
         for p in st.session_state.data["players"]: p["training"] = []
         speichere_daten(st.session_state.data)
         st.toast("🔥 Gelöscht!", icon="🗑️")
@@ -4310,7 +4458,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                             st.rerun()
 
                     # Löschen Button (außerhalb der Form)
-                    if st.button("🗑️ Übung aus Datenbank löschen", key=f"del_ex_{ex['id']}"):
+                    if bestaetige_loeschen(f"del_ex_{ex['id']}", "🗑️ Übung aus Datenbank löschen"):
                         st.session_state.data["exercises"] = [x for x in st.session_state.data["exercises"] if x["id"] != ex["id"]]
                         speichere_daten(st.session_state.data)
                         st.toast("🗑️ Übung gelöscht!")
