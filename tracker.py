@@ -1,4 +1,6 @@
 import base64
+import copy
+import gzip
 import hashlib
 import hmac
 import html as html_lib
@@ -2069,6 +2071,44 @@ def pruefe_pin(gespeichert, eingabe):
             return False
     return hmac.compare_digest(gespeichert.encode("utf-8"), eingabe.encode("utf-8"))
 
+# --- CLOUD-SPEICHERUNG PLATZSPAREND (JSONBin Free-Plan: max. 100 KB) ---
+# Für die Cloud werden leere Standardfelder weggelassen und ohne Leerzeichen gespeichert.
+# Beim Laden ergänzt lade_daten() diese Felder automatisch wieder; es gehen keine Daten verloren.
+CLOUD_KOMPRIMIEREN = True    # True = zusätzlich gepackt speichern (ca. 90 % kleiner), von Pascal am 17.12.2026 freigegeben
+LEERE_SPIELER_FELDER = {"video_url": "", "video_notes": "", "completed_challenges": [], "solved_quizzes": [], "pin": ""}
+
+def bereite_cloud_daten(data):
+    """Kopie der Daten ohne leere Standardfelder (nur für die Cloud)."""
+    kopie = copy.deepcopy(data)
+    for p in kopie.get("players", []):
+        for feld, leer in LEERE_SPIELER_FELDER.items():
+            if feld in p and p[feld] == leer:
+                del p[feld]
+        for t in p.get("training", []):
+            if "note" in t and not t["note"]:
+                del t["note"]
+    return kopie
+
+def cloud_text(data):
+    """Der Text, der tatsächlich an JSONBin geschickt wird."""
+    text = json.dumps(bereite_cloud_daten(data), ensure_ascii=False, separators=(",", ":"))
+    if CLOUD_KOMPRIMIEREN:
+        gepackt = base64.b64encode(gzip.compress(text.encode("utf-8"))).decode("ascii")
+        text = json.dumps({"_komprimiert": gepackt}, separators=(",", ":"))
+    return text
+
+def entpacke_cloud_daten(record):
+    """Liest gepackte und ungepackte Cloud-Daten (alte Stände bleiben ladbar)."""
+    if isinstance(record, dict) and "_komprimiert" in record:
+        return json.loads(gzip.decompress(base64.b64decode(record["_komprimiert"])).decode("utf-8"))
+    return record
+
+def groessen_uebersicht(data):
+    """Größe der Cloud-Daten gesamt und je Bereich in KB."""
+    kompakt = bereite_cloud_daten(data)
+    bereiche = {k: len(json.dumps(v, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) / 1024 for k, v in kompakt.items()}
+    return len(cloud_text(data).encode("utf-8")) / 1024, bereiche
+
 # --- DATEN-MANAGEMENT ---
 def generiere_leere_daten():
     return {
@@ -2096,7 +2136,7 @@ def lade_daten():
             headers = {"X-Master-Key": jsonbin_key}
             response = requests.get(url, headers=headers, timeout=10)
             if response.status_code == 200:
-                data = response.json().get("record")
+                data = entpacke_cloud_daten(response.json().get("record"))
         except Exception as e:
             print(f"Fehler beim Laden von JSONBin: {e}")
 
@@ -2242,11 +2282,12 @@ def speichere_daten(data):
     if jsonbin_key and jsonbin_id:
         # Direkt speichern (nicht im Hintergrund), damit ein Fehler sichtbar gemeldet werden kann
         cloud_fehler = None
-        groesse_kb = len(json.dumps(data, ensure_ascii=False).encode("utf-8")) / 1024
+        cloud_body = cloud_text(data).encode("utf-8")
+        groesse_kb = len(cloud_body) / 1024
         try:
             antwort = requests.put(
                 f"https://api.jsonbin.io/v3/b/{jsonbin_id}",
-                json=data,
+                data=cloud_body,
                 headers={"X-Master-Key": jsonbin_key, "Content-Type": "application/json"},
                 timeout=8,
             )
@@ -2423,8 +2464,9 @@ with st.sidebar:
                         st.warning("⚪ Keine Internetverbindung")
                     else:
                         st.warning(f"🟡 Fehler (Code: {bin_status})")
-                    _groesse_kb = len(json.dumps(st.session_state.data, ensure_ascii=False).encode("utf-8")) / 1024
-                    st.caption(f"📦 Datengröße: {_groesse_kb:.0f} KB (JSONBin Free-Plan erlaubt 100 KB pro Bin)")
+                    _groesse_kb, _bereiche = groessen_uebersicht(st.session_state.data)
+                    _top = ", ".join(f"{k}: {v:.0f} KB" for k, v in sorted(_bereiche.items(), key=lambda x: -x[1])[:3])
+                    st.caption(f"📦 Cloud-Datengröße: {_groesse_kb:.0f} KB von 100 KB (Free-Plan). Größte Bereiche: {_top}")
                 else:
                     st.warning("⚪ Lokaler Speicher aktiv (Nur temporär sicher!)")
     else:
