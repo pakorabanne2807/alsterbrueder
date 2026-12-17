@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import hmac
 import html as html_lib
 import io
@@ -22,14 +23,25 @@ st.set_page_config(
 )
 
 # --- HTML-ANZEIGE (Taktikboard, FUT-Karten, Skizzen) ---
-def zeige_html(html_code, height):
+def zeige_html(html_code, height, auto_hoehe=False):
     """Zeigt eigenes HTML an. Nutzt st.iframe (neue Streamlit-Versionen)
-    und fällt bei älteren Versionen automatisch auf components.html zurück."""
+    und fällt bei älteren Versionen automatisch auf components.html zurück.
+    auto_hoehe=True: Die Höhe passt sich dem Inhalt an (kein Scrollen, kein Leerraum auf dem Handy)."""
     if hasattr(st, "iframe"):
-        st.iframe(html_code, height=height)
+        st.iframe(html_code, height="content" if auto_hoehe else height)
     else:
         import streamlit.components.v1 as components
         components.html(html_code, height=height, scrolling=True)
+
+# --- DIAGRAMME OHNE ZOOM (auf dem Handy kein versehentliches Reinzoomen) ---
+def zeige_diagramm(fig):
+    fig.update_layout(dragmode=False)
+    fig.update_xaxes(fixedrange=True)
+    fig.update_yaxes(fixedrange=True)
+    st.plotly_chart(fig, use_container_width=True, config={
+        "displayModeBar": False, "scrollZoom": False, "doubleClick": False,
+        "showAxisDragHandles": False, "include_mathjax": False,
+    })
 
 # --- MODERNES DESIGN (Vereinsfarben Blau/Gold) ---
 st.markdown("""
@@ -124,7 +136,7 @@ def render_svg_responsive(svg_code, height=340):
         {svg_code}
     </div>
     """
-    zeige_html(html_wrapper, height=height)
+    zeige_html(html_wrapper, height=height, auto_hoehe=True)
 
 # --- VIEWER FÜR EIGENE TAKTIK-SKIZZEN (JSON) ---
 def render_taktik_viewer(json_str, height=390):
@@ -570,8 +582,18 @@ def render_html5_taktikboard():
         .btn-danger { background: #ef4444; }
         .divider { border-left: 2px solid #e2e8f0; height: 24px; margin: 0 4px; }
         .status-bar { font-size: 12.5px; font-weight: bold; color: #1e3a8a; background: #f0fdf4; padding: 7px 12px; border-radius: 6px; margin-bottom: 8px; border: 1px solid #bbf7d0; }
-        #board-container { position: relative; width: 550px; height: 380px; box-shadow: 0 4px 12px rgba(0,0,0,0.15); border-radius: 8px; overflow: hidden; touch-action: none; }
-        canvas { position: absolute; top: 0; left: 0; cursor: crosshair; touch-action: none; -webkit-user-select: none; user-select: none; }
+        #board-container { position: relative; width: 100%; max-width: 550px; aspect-ratio: 550 / 380; height: auto; box-shadow: 0 4px 12px rgba(0,0,0,0.15); border-radius: 8px; overflow: hidden; touch-action: none; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; -webkit-user-select: none; user-select: none; }
+        /* Handy: kompaktere Werkzeugleisten, Spielfeld passt sich der Bildschirmbreite an */
+        @media (max-width: 600px) {
+            .toolbar { gap: 5px; padding: 6px 8px; }
+            .toolbar-label { width: 100%; font-size: 12px; }
+            .drag-item { width: 30px; height: 30px; font-size: 16px; }
+            .tool-btn, .btn-action { padding: 5px 8px; font-size: 12px; }
+            .divider { display: none; }
+            #templateSelect { margin-left: 0 !important; }
+            .status-bar { font-size: 11.5px; }
+        }
         
         #textModal { display:none; position:absolute; z-index:100; left:50%; top:50%; transform:translate(-50%, -50%); background:white; padding:15px; border-radius:8px; box-shadow:0 4px 15px rgba(0,0,0,0.3); border:1px solid #cbd5e1; width:240px; }
         #textModalInput { width:100%; box-sizing:border-box; padding:6px; border-radius:4px; border:1px solid #94a3b8; font-family:sans-serif; resize:none; }
@@ -1461,7 +1483,7 @@ def render_html5_taktikboard():
     </body>
     </html>
     """
-    zeige_html(html_code, height=580)
+    zeige_html(html_code, height=640, auto_hoehe=True)
 
 # --- INTELLIGENTER JSON-SLICER ---
 def extract_json_array(text):
@@ -2012,11 +2034,40 @@ Gib ausschließlich das Ergebnis im folgenden JSON-Format zurück:
                     res_json["grafik"] = selected_ex.get("grafik", "")
                     
                     st.session_state.data["exercises"].append(res_json)
-                    speichere_daten(st.session_state.data)
-                    st.success("🎉 Angepasste Übung als neue Variante in der Sammlung gespeichert!")
+                    if speichere_daten(st.session_state.data):
+                        st.success("🎉 Angepasste Übung als neue Variante in der Sammlung gespeichert!")
                     st.rerun()
                 except Exception as err:
                     st.error(f"Fehler bei der KI-Anpassung: {err}")
+
+# --- PIN-VERSCHLÜSSELUNG ---
+# PINs werden nicht mehr im Klartext gespeichert, sondern als "pbkdf2$<Salz>$<Prüfwert>".
+PIN_PRAEFIX = "pbkdf2$"
+PIN_ANZEIGE_GESETZT = "🔒 gesetzt"
+
+def ist_pin_verschluesselt(pin):
+    return str(pin or "").startswith(PIN_PRAEFIX)
+
+def verschluessele_pin(pin):
+    """Wandelt eine Klartext-PIN in einen nicht umkehrbaren Prüfwert um."""
+    salz = os.urandom(16).hex()
+    pruefwert = hashlib.pbkdf2_hmac("sha256", str(pin).strip().encode("utf-8"), bytes.fromhex(salz), 200_000).hex()
+    return f"{PIN_PRAEFIX}{salz}${pruefwert}"
+
+def pruefe_pin(gespeichert, eingabe):
+    """True, wenn die eingegebene PIN zur gespeicherten passt (verschlüsselt oder noch alter Klartext)."""
+    gespeichert = str(gespeichert or "")
+    eingabe = str(eingabe or "").strip()
+    if not gespeichert or not eingabe:
+        return False
+    if ist_pin_verschluesselt(gespeichert):
+        try:
+            _, salz, pruefwert = gespeichert.split("$")
+            neu = hashlib.pbkdf2_hmac("sha256", eingabe.encode("utf-8"), bytes.fromhex(salz), 200_000).hex()
+            return hmac.compare_digest(neu, pruefwert)
+        except ValueError:
+            return False
+    return hmac.compare_digest(gespeichert.encode("utf-8"), eingabe.encode("utf-8"))
 
 # --- DATEN-MANAGEMENT ---
 def generiere_leere_daten():
@@ -2187,9 +2238,11 @@ def speichere_daten(data):
     jsonbin_id = get_secret_value("JSONBIN_ID", "")
     
     # 1. Cloud-Speicherung (JSONBin)
+    ergebnis_cloud_ok = True
     if jsonbin_key and jsonbin_id:
         # Direkt speichern (nicht im Hintergrund), damit ein Fehler sichtbar gemeldet werden kann
         cloud_fehler = None
+        groesse_kb = len(json.dumps(data, ensure_ascii=False).encode("utf-8")) / 1024
         try:
             antwort = requests.put(
                 f"https://api.jsonbin.io/v3/b/{jsonbin_id}",
@@ -2198,7 +2251,13 @@ def speichere_daten(data):
                 timeout=8,
             )
             if antwort.status_code != 200:
-                cloud_fehler = f"Code {antwort.status_code}"
+                # Die Begründung von JSONBin mit anzeigen (z. B. Größenlimit oder aufgebrauchte Anfragen)
+                try:
+                    jsonbin_text = str(antwort.json().get("message", "")).strip()
+                except Exception:
+                    jsonbin_text = antwort.text[:200].strip()
+                cloud_fehler = f"Code {antwort.status_code}" + (f": {jsonbin_text}" if jsonbin_text else "")
+                cloud_fehler += f" | Datengröße: {groesse_kb:.0f} KB"
         except Exception as e:
             cloud_fehler = f"nicht erreichbar ({type(e).__name__})"
 
@@ -2207,8 +2266,12 @@ def speichere_daten(data):
             st.session_state["cloud_speicherfehler"] = (
                 f"{datetime.now().strftime('%H:%M')} Uhr: Cloud-Speicherung fehlgeschlagen ({cloud_fehler}). "
                 "Die Daten sind nur lokal gesichert und gehen beim nächsten Neustart der App verloren. "
-                "Bitte prüfe die Internetverbindung und speichere erneut."
+                + ("JSONBin lehnt das Speichern ab: Meist ist das Größenlimit (Free-Plan: 100 KB) überschritten "
+                   "oder die Anfragen des Plans sind aufgebraucht. Details siehe Meldung in Klammern."
+                   if "Code 403" in cloud_fehler else
+                   "Bitte prüfe die Internetverbindung und speichere erneut.")
             )
+            ergebnis_cloud_ok = False
             st.warning("⚠️ " + st.session_state["cloud_speicherfehler"])
         else:
             st.session_state.pop("cloud_speicherfehler", None)
@@ -2238,7 +2301,7 @@ def speichere_daten(data):
     if API_URL:
         threading.Thread(target=_cloud_sync_worker, args=(payload_str, API_URL), daemon=True).start()
         
-    return True
+    return ergebnis_cloud_ok
 
 # --- INITIALISIERUNG DER SPEICHERRÄUME ---
 if "data" not in st.session_state: st.session_state.data = lade_daten()
@@ -2360,6 +2423,8 @@ with st.sidebar:
                         st.warning("⚪ Keine Internetverbindung")
                     else:
                         st.warning(f"🟡 Fehler (Code: {bin_status})")
+                    _groesse_kb = len(json.dumps(st.session_state.data, ensure_ascii=False).encode("utf-8")) / 1024
+                    st.caption(f"📦 Datengröße: {_groesse_kb:.0f} KB (JSONBin Free-Plan erlaubt 100 KB pro Bin)")
                 else:
                     st.warning("⚪ Lokaler Speicher aktiv (Nur temporär sicher!)")
     else:
@@ -2394,7 +2459,7 @@ with st.sidebar:
                 st.error(f"🔒 Zu viele falsche Versuche. Bitte in {rest} Minuten erneut probieren.")
             elif target_p and not target_p.get("pin"):
                 st.warning("Für dich wurde noch keine PIN hinterlegt. Frage deinen Trainer!")
-            elif target_p and hmac.compare_digest(str(target_p.get("pin")).encode("utf-8"), eingabe_pin.strip().encode("utf-8")):
+            elif target_p and pruefe_pin(target_p.get("pin"), eingabe_pin):
                 eintrag["fehler"], eintrag["gesperrt_bis"] = 0, None
                 logged_in_player = target_p
                 st.success(f"Hi {gewaehlter_spieler_login}! 👋")
@@ -2412,9 +2477,28 @@ with st.sidebar:
                     rest_versuche = PIN_MAX_VERSUCHE - eintrag["fehler"]
                     st.error(f"Falsche PIN! ❌ (noch {rest_versuche} {'Versuch' if rest_versuche == 1 else 'Versuche'})")
 
+def normalisiere_datum(datum):
+    """Bringt Datumsangaben (z. B. 15.11.2026 oder 2026-11-15) auf das Format JJJJ-MM-TT."""
+    d = str(datum or "").strip().split(" ")[0]
+    for fmt in ("%d.%m.%Y", "%d-%m-%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(d, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return d[:10]
+
+def ab_erstem_training(events):
+    """Fairness für Neulinge: Termine VOR der ersten Anwesenheit eines Spielers werden nicht mitgezählt.
+    War der Spieler noch nie anwesend, bleiben alle Termine (Beteiligung dann 0 %)."""
+    anwesend_tage = [normalisiere_datum(t.get("date")) for t in events if t.get("present") and normalisiere_datum(t.get("date"))]
+    if not anwesend_tage:
+        return list(events)
+    erster_tag = min(anwesend_tage)
+    return [t for t in events if not normalisiere_datum(t.get("date")) or normalisiere_datum(t.get("date")) >= erster_tag]
+
 @st.cache_data(show_spinner=False)
 def berechne_statistiken(spieler, erlaubte_typen=None):
-    alle_events = spieler.get("training", [])
+    alle_events = ab_erstem_training(spieler.get("training", []))
     if erlaubte_typen is not None: alle_events = [t for t in alle_events if t.get("type", "Training") in erlaubte_typen]
     gesamt_tr = len(alle_events)
     anwesend_tr = [t for t in alle_events if t["present"]]
@@ -2572,6 +2656,13 @@ def generiere_duo_pitch_html(t_blau, b_blau_list, layout_blau, t_gelb, b_gelb_li
     """
     return html_code
 
+# Alte Klartext-PINs einmalig verschlüsseln und speichern (z. B. nach Update oder JSON-Import)
+_klartext_pins = [p for p in st.session_state.data.get("players", []) if p.get("pin") and not ist_pin_verschluesselt(p.get("pin"))]
+if _klartext_pins:
+    for _p in _klartext_pins:
+        _p["pin"] = verschluessele_pin(_p["pin"])
+    speichere_daten(st.session_state.data)
+
 # --- OPTIONALES ELTERN-PASSWORT ---
 # Nur aktiv, wenn in den Secrets ELTERN_PASSWORT gesetzt ist. Trainer und angemeldete Spieler brauchen es nicht.
 eltern_passwort = get_secret_value("ELTERN_PASSWORT", "")
@@ -2692,7 +2783,7 @@ if selected_tab == "📊 Übersicht":
             fig_bet.update_layout(xaxis_title=None, yaxis_title=None, margin=dict(l=10, r=10, t=10, b=10), height=280, plot_bgcolor="rgba(0,0,0,0)")
             fig_bet.update_yaxes(showgrid=True, gridcolor="rgba(200,200,200,0.15)", range=[0, 110])
             st.markdown("<p style='text-align:center;'><b>📈 Trainingsbeteiligung (Top 5)</b></p>", unsafe_allow_html=True)
-            st.plotly_chart(fig_bet, use_container_width=True, config={'displayModeBar': False, 'include_mathjax': False})
+            zeige_diagramm(fig_bet)
             
     else: st.info("Keine Spieler im Kader.")
 
@@ -2787,8 +2878,8 @@ if selected_tab == "📜 Team-DNA":
                         prinzipien_pool.append(neues_objekt)
                         st.session_state.data["principles"] = prinzipien_pool
                         
-                        speichere_daten(st.session_state.data)
-                        st.toast("🎉 Prinzip erfolgreich gespeichert!", icon="💾")
+                        if speichere_daten(st.session_state.data):
+                            st.toast("🎉 Prinzip erfolgreich gespeichert!", icon="💾")
                         st.rerun()
 
         with tr_p2:
@@ -2816,8 +2907,8 @@ if selected_tab == "📜 Team-DNA":
                             edit_p["category"] = e_cat
                             edit_p["positions"] = e_pos if e_pos else ["Alle"]
                             edit_p["desc"] = e_desc.strip()
-                            speichere_daten(st.session_state.data)
-                            st.toast("🎉 Prinzip aktualisiert!", icon="✏️")
+                            if speichere_daten(st.session_state.data):
+                                st.toast("🎉 Prinzip aktualisiert!", icon="✏️")
                             st.rerun()
 
         with tr_p3:
@@ -2853,8 +2944,8 @@ if selected_tab == "📜 Team-DNA":
             alle_prinzipien_ok = st.checkbox("Ich bin sicher, dass ALLE Prinzipien gelöscht werden sollen", key="confirm_del_all_principles")
             if st.button("💥 Alle aktuellen Prinzipien auf einmal löschen (Leerer Neustart)", type="secondary", disabled=not alle_prinzipien_ok):
                 st.session_state.data["principles"] = []
-                speichere_daten(st.session_state.data)
-                st.toast("🔥 Alle Prinzipien gelöscht!")
+                if speichere_daten(st.session_state.data):
+                    st.toast("🔥 Alle Prinzipien gelöscht!")
                 st.rerun()
 
             st.write("---")
@@ -2864,8 +2955,8 @@ if selected_tab == "📜 Team-DNA":
                 col_d1.write(f"**[{p['id']}] {p['title']}** (`{p.get('category','-')}` | `{pos_info}`)")
                 if bestaetige_loeschen(f"del_p_{p['id']}", "🗑️ Löschen", col_d2):
                     st.session_state.data["principles"] = [x for x in prinzipien_pool if x["id"] != p["id"]]
-                    speichere_daten(st.session_state.data)
-                    st.toast("🗑️ Prinzip gelöscht!")
+                    if speichere_daten(st.session_state.data):
+                        st.toast("🗑️ Prinzip gelöscht!")
                     st.rerun()
 
         with tr_p5:
@@ -2961,8 +3052,8 @@ if selected_tab == "📐 Standards":
                     standards_pool.append(neues_std)
                     st.session_state.data["standards"] = standards_pool
                     
-                    speichere_daten(st.session_state.data)
-                    st.toast("🎉 Standard-Variante gesichert!", icon="📐")
+                    if speichere_daten(st.session_state.data):
+                        st.toast("🎉 Standard-Variante gesichert!", icon="📐")
                     st.rerun()
 
         with st_tr2:
@@ -2975,8 +3066,8 @@ if selected_tab == "📐 Standards":
                     col_sa.write(f"**[{s['id']}] {s['title']}** (`{s.get('type', '-')}` | Signal: `{s.get('signal', '-')}`)")
                     if bestaetige_loeschen(f"del_std_{s['id']}", "🗑️ Löschen", col_sb):
                         st.session_state.data["standards"] = [x for x in standards_list if x["id"] != s["id"]]
-                        speichere_daten(st.session_state.data)
-                        st.toast("🗑️ Variante gelöscht!")
+                        if speichere_daten(st.session_state.data):
+                            st.toast("🗑️ Variante gelöscht!")
                         st.rerun()
 
 # --- 🔍 TAB 2: SPIELER-PROFILE (FUT + RADAR-CHART + BADGES + FORMKURVE) ---
@@ -3039,7 +3130,7 @@ if selected_tab == "🔍 Spieler-Profile":
                 mixed_muster[attr] /= gewichte_summe
 
         # 2. Reale Leistungs-Punkte mit flacherer Zuwachskurve
-        nur_echte_trainings = [t for t in p.get("training", []) if str(t.get("type", "")).strip().lower() == "training"]
+        nur_echte_trainings = [t for t in ab_erstem_training(p.get("training", [])) if str(t.get("type", "")).strip().lower() == "training"]
         gesamt_tr = len(nur_echte_trainings)
         anw_tr = len([t for t in nur_echte_trainings if t.get("present")])
         tr_quote = (anw_tr / gesamt_tr * 100) if gesamt_tr > 0 else 60
@@ -3128,7 +3219,7 @@ if selected_tab == "🔍 Spieler-Profile":
         
         c_card, c_right = st.columns([1, 2])
         with c_card:
-            zeige_html(card_html, height=360)
+            zeige_html(card_html, height=380, auto_hoehe=True)
             st.markdown("##### 🎖️ Erfolge & Auszeichnungen:")
             if stats["Badges"]:
                 st.write(" ".join([f"`{b}`" for b in stats["Badges"]]))
@@ -3151,7 +3242,7 @@ if selected_tab == "🔍 Spieler-Profile":
                 polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
                 showlegend=True, height=270, margin=dict(l=20, r=20, t=10, b=10), plot_bgcolor="rgba(0,0,0,0)"
             )
-            st.plotly_chart(fig_radar, use_container_width=True, config={'displayModeBar': False})
+            zeige_diagramm(fig_radar)
             
             st.markdown("### 📈 Formkurve (Letzte 5 Einheiten)")
             # Nur echte Trainingseinheiten filtern
@@ -3167,7 +3258,7 @@ if selected_tab == "🔍 Spieler-Profile":
                 })
                 fig_curve = px.line(chart_data, x="Datum", y="Status", markers=True, color_discrete_sequence=["#1e3a8a"])
                 fig_curve.update_layout(yaxis=dict(title=None, tickmode="array", tickvals=[0, 100], ticktext=["Abwesend ❌", "Anwesend ⚽"], range=[-15, 115]), xaxis_title=None, height=180, plot_bgcolor="rgba(0,0,0,0)", margin=dict(l=0,r=0,t=10,b=0))
-                st.plotly_chart(fig_curve, use_container_width=True, config={'displayModeBar': False})
+                zeige_diagramm(fig_curve)
             else: st.caption("Noch keine Trainingsdaten geloggt.")
 
 # --- TAB 3: SPIELÜBERSICHT ---
@@ -3274,8 +3365,8 @@ if selected_tab == "🎮 Challenge & Quiz":
                             if c_obj and n_id not in active_ch_ids: # Zähler nur erhöhen wenn frisch aktiviert
                                 c_obj["used_count"] = c_obj.get("used_count", 0) + 1
                                 
-                        speichere_daten(st.session_state.data)
-                        st.success(f"Erfolgreich {len(neue_aktive_ids)} Challenges für die Woche aktiviert!")
+                        if speichere_daten(st.session_state.data):
+                            st.success(f"Erfolgreich {len(neue_aktive_ids)} Challenges für die Woche aktiviert!")
                         st.rerun()
 
             with ch_tr_2:
@@ -3306,8 +3397,8 @@ if selected_tab == "🎮 Challenge & Quiz":
                             neue_id = max([c["id"] for c in challenge_katalog] + [0]) + 1
                             challenge_katalog.append({"id": neue_id, "title": c_title, "points": c_points, "used_count": 0})
                             st.session_state.data["challenge_pool"] = challenge_katalog
-                            speichere_daten(st.session_state.data)
-                            st.success("Challenge in deinen Katalog gespeichert!")
+                            if speichere_daten(st.session_state.data):
+                                st.success("Challenge in deinen Katalog gespeichert!")
                             st.rerun()
 
             with ch_tr_3:
@@ -3321,8 +3412,8 @@ if selected_tab == "🎮 Challenge & Quiz":
                             neue_id = max([c["id"] for c in challenge_katalog] + [0]) + 1
                             challenge_katalog.append({"id": neue_id, "title": m_title.strip(), "points": int(m_pts), "used_count": 0})
                             st.session_state.data["challenge_pool"] = challenge_katalog
-                            speichere_daten(st.session_state.data)
-                            st.success("Neue Challenge im Katalog gespeichert!")
+                            if speichere_daten(st.session_state.data):
+                                st.success("Neue Challenge im Katalog gespeichert!")
                             st.rerun()
 
             with ch_tr_4:
@@ -3342,15 +3433,15 @@ if selected_tab == "🎮 Challenge & Quiz":
                                 if st.form_submit_button("💾 Änderungen speichern", type="primary"):
                                     c['title'] = e_title.strip()
                                     c['points'] = int(e_pts)
-                                    speichere_daten(st.session_state.data)
-                                    st.toast("🎉 Challenge erfolgreich aktualisiert!", icon="✏️")
+                                    if speichere_daten(st.session_state.data):
+                                        st.toast("🎉 Challenge erfolgreich aktualisiert!", icon="✏️")
                                     st.rerun()
                                     
                             if bestaetige_loeschen(f"del_c_{c['id']}", "🗑️ Challenge aus Katalog löschen"):
                                 st.session_state.data["challenge_pool"] = [x for x in challenge_katalog if x["id"] != c["id"]]
                                 st.session_state.data["active_challenge_ids"] = [x for x in active_ch_ids if x != c["id"]]
-                                speichere_daten(st.session_state.data)
-                                st.success("Challenge gelöscht!")
+                                if speichere_daten(st.session_state.data):
+                                    st.success("Challenge gelöscht!")
                                 st.rerun()
 
         if logged_in_player and aktive_challenges:
@@ -3421,8 +3512,8 @@ if selected_tab == "🎮 Challenge & Quiz":
                             q_obj = next((x for x in master_katalog if x["id"] == n_id), None)
                             if q_obj: q_obj["used_count"] = q_obj.get("used_count", 0) + 1
                             
-                        speichere_daten(st.session_state.data)
-                        st.success(f"Erfolgreich {len(neue_aktive_ids)} Fragen für die Woche aktiviert!")
+                        if speichere_daten(st.session_state.data):
+                            st.success(f"Erfolgreich {len(neue_aktive_ids)} Fragen für die Woche aktiviert!")
                         st.rerun()
 
             with tr_q_tab2:
@@ -3456,8 +3547,8 @@ if selected_tab == "🎮 Challenge & Quiz":
                                 "used_count": 0
                             })
                             st.session_state.data["quiz_pool"] = master_katalog
-                            speichere_daten(st.session_state.data)
-                            st.success("Frage in deinen Katalog gespeichert!")
+                            if speichere_daten(st.session_state.data):
+                                st.success("Frage in deinen Katalog gespeichert!")
                             st.rerun()
 
             with tr_q_tab3:
@@ -3484,8 +3575,8 @@ if selected_tab == "🎮 Challenge & Quiz":
                                 "used_count": 0
                             })
                             st.session_state.data["quiz_pool"] = master_katalog
-                            speichere_daten(st.session_state.data)
-                            st.success("Neue Frage im Katalog gespeichert!")
+                            if speichere_daten(st.session_state.data):
+                                st.success("Neue Frage im Katalog gespeichert!")
                             st.rerun()
 
             with tr_q_tab4:
@@ -3529,15 +3620,15 @@ if selected_tab == "🎮 Challenge & Quiz":
                                     else: q["correct"] = f"C) {eq_c.strip()}"
                                     
                                     q["points"] = int(eq_pts)
-                                    speichere_daten(st.session_state.data)
-                                    st.toast("🎉 Frage erfolgreich aktualisiert!", icon="✏️")
+                                    if speichere_daten(st.session_state.data):
+                                        st.toast("🎉 Frage erfolgreich aktualisiert!", icon="✏️")
                                     st.rerun()
                                     
                             if bestaetige_loeschen(f"del_q_{q['id']}", "🗑️ Frage aus Katalog löschen"):
                                 st.session_state.data["quiz_pool"] = [x for x in master_katalog if x["id"] != q["id"]]
                                 st.session_state.data["active_quiz_ids"] = [x for x in aktive_ids if x != q["id"]]
-                                speichere_daten(st.session_state.data)
-                                st.success("Frage gelöscht!")
+                                if speichere_daten(st.session_state.data):
+                                    st.success("Frage gelöscht!")
                                 st.rerun()
             st.divider()
 
@@ -3596,8 +3687,8 @@ if selected_tab == "🎥 Videoanalyse":
         if st.button("🎥 Videoanalyse für Spieler speichern", type="primary"):
             p_obj["video_url"] = v_url.strip()
             p_obj["video_notes"] = v_notes.strip()
-            speichere_daten(st.session_state.data)
-            st.success(f"Videoanalyse für {sel_v_player} erfolgreich gesichert!")
+            if speichere_daten(st.session_state.data):
+                st.success(f"Videoanalyse für {sel_v_player} erfolgreich gesichert!")
             st.rerun()
                 
     elif logged_in_player:
@@ -3625,7 +3716,18 @@ if selected_tab == "🎥 Videoanalyse":
 # --- TAB 4: KADER (TRAINER ONLY) ---
 if selected_tab == "🏃‍♂️ Kader" and is_trainer:
     st.subheader("🏃‍♂️ Kader, Positions-Prios & PIN-Verwaltung")
-    st.info("💡 Tipp: In der Spalte **PIN** kannst du jedem Spieler ein 4-stelliges Geheim-Passwort für sein Video- & Challenge-Login zuteilen.")
+    st.info("💡 Tipp: In der Spalte **PIN** kannst du jedem Spieler ein 4-stelliges Geheim-Passwort für sein Video- & Challenge-Login zuteilen. PINs werden verschlüsselt gespeichert und erscheinen danach nur noch als '🔒 gesetzt'. Zum Ändern einfach eine neue PIN eintippen.")
+
+    def neue_pin_aus_tabelle(tabellen_wert, alte_pin):
+        """Übernimmt die PIN aus der Kader-Tabelle: unverändert lassen, löschen oder neu verschlüsseln."""
+        wert = "" if tabellen_wert is None else str(tabellen_wert).strip()
+        if wert.lower() in ("nan", "none"):
+            wert = ""
+        if wert == PIN_ANZEIGE_GESETZT:
+            return alte_pin
+        if not wert:
+            return ""
+        return verschluessele_pin(wert)
     kader_liste = []
     for p in st.session_state.data["players"]:
         pos = p.get("positions", [])
@@ -3638,7 +3740,7 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
             "PAC": int(p.get("base_pac", 75)), "SHO": int(p.get("base_sho", 60)), 
             "PAS": int(p.get("base_pas", 65)), "DRI": int(p.get("base_dri", 70)), 
             "DEF": int(p.get("base_def", 55)), "PHY": int(p.get("base_phy", 65)),
-            "PIN": p.get("pin", "")
+            "PIN": PIN_ANZEIGE_GESETZT if p.get("pin") else ""
         })
     kader_df = pd.DataFrame(kader_liste)
     if not kader_df.empty: kader_df = kader_df.sort_values(by="Nr.", na_position="last").reset_index(drop=True)
@@ -3652,7 +3754,7 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
         "Prio 3": st.column_config.SelectboxColumn(options=["-"] + POSITIONS),
         "Prio 4": st.column_config.SelectboxColumn(options=["-"] + POSITIONS),
         "Prio 5": st.column_config.SelectboxColumn(options=["-"] + POSITIONS),
-        "PIN": st.column_config.TextColumn("PIN (Login)", max_chars=10)
+        "PIN": st.column_config.TextColumn("PIN (Login)", max_chars=10, help="Neue PIN eintippen, um sie zu ändern. '🔒 gesetzt' heißt: PIN ist hinterlegt (verschlüsselt). Feld leeren = PIN löschen.")
     }, num_rows="dynamic", use_container_width=True)
     
     if st.button("💾 Alle Änderungen im Kader speichern", type="primary"):
@@ -3667,7 +3769,7 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
             if orig:
                 orig["name"], orig["role"], orig["number"], orig["positions"] = str(row["Name"]), str(row["Rolle"]), nr_str, (pos_liste if row["Rolle"] == "Spieler" else [])
                 orig["foot"] = str(row.get("Starker Fuß", "Rechts"))
-                orig["pin"] = str(row["PIN"]).strip()
+                orig["pin"] = neue_pin_aus_tabelle(row["PIN"], orig.get("pin", ""))
                 if row["Rolle"] == "Spieler":
                     orig["base_pac"], orig["base_sho"], orig["base_pas"] = int(row["PAC"]), int(row["SHO"]), int(row["PAS"])
                     orig["base_dri"], orig["base_def"], orig["base_phy"] = int(row["DRI"]), int(row["DEF"]), int(row["PHY"])
@@ -3676,13 +3778,13 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
                 neuer_kader.append({
                     "id": max([p["id"] for p in neuer_kader] + [p["id"] for p in st.session_state.data["players"]] + [0]) + 1, 
                     "name": str(row["Name"]), "role": str(row["Rolle"]), "foot": str(row.get("Starker Fuß", "Rechts")), "number": nr_str, "positions": pos_liste, "training": [], "matches": [],
-                    "pin": str(row["PIN"]).strip(), "video_url": "", "video_notes": "", "points": 0, "completed_challenges": [], "solved_quizzes": [],
+                    "pin": neue_pin_aus_tabelle(row["PIN"], ""), "video_url": "", "video_notes": "", "points": 0, "completed_challenges": [], "solved_quizzes": [],
                     "base_pac": int(row["PAC"] or 75), "base_sho": int(row["SHO"] or 60), "base_pas": int(row["PAS"] or 65),
                     "base_dri": int(row["DRI"] or 70), "base_def": int(row["DEF"] or 55), "base_phy": int(row["PHY"] or 65)
                 })
         st.session_state.data["players"] = neuer_kader
-        speichere_daten(st.session_state.data)
-        st.success("Kader erfolgreich aktualisiert!")
+        if speichere_daten(st.session_state.data):
+            st.success("Kader erfolgreich aktualisiert!")
 
 # --- TAB 5: TRAINING & SPIEL LOGGEN ---
 if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and is_trainer:
@@ -3859,8 +3961,8 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                     db_team = "Blau" if status == "🔵 Team Blau" else ("Gelb" if status == "🟡 Team Gelb" else ("Ersatz" if status == "🔄 Ersatzbank" else "Abwesend"))
                     act = db_team in ["Blau", "Gelb", "Ersatz"]
                     spieler["matches"].append({"date": str(m_datum), "opponent": m_opponent.strip(), "type": m_type, "team_blau_results": r_blau, "team_gelb_results": r_gelb, "played": act, "team": db_team, "goals": int(row["⚽ Tore"]) if act else 0, "assists": int(row["Vorlagen"]) if act else 0})
-                speichere_daten(st.session_state.data)
-                st.success("Spieltag erfolgreich archiviert!")
+                if speichere_daten(st.session_state.data):
+                    st.success("Spieltag erfolgreich archiviert!")
 
 # --- TAB 6: KI TWIN-TEAMS + VOLLSTÄNDIGE ALGORITHMIK ---
 if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
@@ -3900,8 +4002,8 @@ if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
                     "mid_g": st.session_state.get("mid_g", []),
                     "att_g": st.session_state.get("att_g", [])
                 }
-                speichere_daten(st.session_state.data)
-                st.success(f"Vorlage '{neuer_preset_name}' gespeichert!")
+                if speichere_daten(st.session_state.data):
+                    st.success(f"Vorlage '{neuer_preset_name}' gespeichert!")
                 st.rerun()
             else:
                 st.error("Bitte einen Namen eingeben.")
@@ -4162,8 +4264,8 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
                         sp["training"].append({"date": p_d, "type": p_y, "present": anw})
                     imp += 1
                     
-                speichere_daten(st.session_state.data)
-                st.toast("🎉 Daten erfolgreich aktualisiert!", icon="🚀")
+                if speichere_daten(st.session_state.data):
+                    st.toast("🎉 Daten erfolgreich aktualisiert!", icon="🚀")
                 st.success(f"🎉 Erfolg! {imp} Einträge wurden verarbeitet.")
         except Exception as e: st.error(f"Fehler: {e}")
 
@@ -4171,8 +4273,8 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
     alle_trainings_ok = st.checkbox("Ich bin sicher, dass ALLE Trainingsdaten gelöscht werden sollen", key="confirm_del_all_training")
     if st.button("💥 Alle Trainingsdaten unwiderruflich löschen", type="secondary", disabled=not alle_trainings_ok):
         for p in st.session_state.data["players"]: p["training"] = []
-        speichere_daten(st.session_state.data)
-        st.toast("🔥 Gelöscht!", icon="🗑️")
+        if speichere_daten(st.session_state.data):
+            st.toast("🔥 Gelöscht!", icon="🗑️")
         st.success("Trainingszähler steht wieder auf 0%!")
 
 # # --- TAB 8: MAẞGESCHNEIDERTER KI 5-PHASEN TRAININGSPLANER ---
@@ -4439,8 +4541,8 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                                 "aufbau": full_aufbau,
                                 "grafik": ph.get("svg_code", "")
                             })
-                            speichere_daten(st.session_state.data)
-                            st.toast(f"🎉 '{ph.get('exercise_name')}' ({ph.get('spieler_bereich', '')}) gespeichert!", icon="💾")
+                            if speichere_daten(st.session_state.data):
+                                st.toast(f"🎉 '{ph.get('exercise_name')}' ({ph.get('spieler_bereich', '')}) gespeichert!", icon="💾")
 
                     with col_svg:
                         svg = ph.get('svg_code', '').strip()
@@ -4519,8 +4621,8 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                             "grafik": u_gfx.strip()
                         }
                         st.session_state.data["exercises"].append(neue_uebung)
-                        speichere_daten(st.session_state.data)
-                        st.toast("🎉 Übung erfolgreich offline gespeichert!", icon="💾")
+                        if speichere_daten(st.session_state.data):
+                            st.toast("🎉 Übung erfolgreich offline gespeichert!", icon="💾")
                         st.rerun()
 
         st.divider()
@@ -4618,15 +4720,15 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                             ex["tw"] = e_tw
                             ex["aufbau"] = e_aufbau.strip()
                             ex["grafik"] = e_grafik.strip()
-                            speichere_daten(st.session_state.data)
-                            st.toast("🎉 Übung erfolgreich aktualisiert!", icon="✏️")
+                            if speichere_daten(st.session_state.data):
+                                st.toast("🎉 Übung erfolgreich aktualisiert!", icon="✏️")
                             st.rerun()
 
                     # Löschen Button (außerhalb der Form)
                     if bestaetige_loeschen(f"del_ex_{ex['id']}", "🗑️ Übung aus Datenbank löschen"):
                         st.session_state.data["exercises"] = [x for x in st.session_state.data["exercises"] if x["id"] != ex["id"]]
-                        speichere_daten(st.session_state.data)
-                        st.toast("🗑️ Übung gelöscht!")
+                        if speichere_daten(st.session_state.data):
+                            st.toast("🗑️ Übung gelöscht!")
                         st.rerun()
                         # GANZ UNTEN IN DER ÜBUNGSSAMMLUNG RENDERER AUFRUFEN:
         render_ki_anpassen_bereich(gemini_key)
