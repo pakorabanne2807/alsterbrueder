@@ -1,12 +1,13 @@
 import base64
 import hmac
+import html as html_lib
 import io
 import json
 import os
 import random
 import re
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -86,10 +87,27 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # --- RESPONSIVE SVG-VORSCHAU FÜR SKIZZEN ---
+# --- SICHERHEIT: Text und Skizzen vor dem Einbau ins HTML entschärfen ---
+def esc(text):
+    """Macht Text (Namen, Ergebnisse, KI-Texte) sicher für HTML: < > & " werden harmlos dargestellt."""
+    return html_lib.escape(str(text if text is not None else ""), quote=True)
+
+def bereinige_svg(svg_code):
+    """Entfernt aus einer Skizze alles, was Code ausführen könnte (Skripte, onclick & Co., javascript:-Links)."""
+    if not svg_code:
+        return ""
+    svg_code = re.sub(r"<script.*?</script\s*>", "", svg_code, flags=re.IGNORECASE | re.DOTALL)
+    svg_code = re.sub(r"<script[^>]*>", "", svg_code, flags=re.IGNORECASE)
+    svg_code = re.sub(r"<foreignObject.*?</foreignObject\s*>", "", svg_code, flags=re.IGNORECASE | re.DOTALL)
+    svg_code = re.sub(r"\son\w+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", svg_code, flags=re.IGNORECASE)
+    svg_code = re.sub(r"(href\s*=\s*[\"']?)\s*javascript:", r"\1#", svg_code, flags=re.IGNORECASE)
+    return svg_code
+
 def render_svg_responsive(svg_code, height=340):
     if not svg_code or "<svg" not in svg_code:
         st.caption("Keine Skizze vorhanden.")
         return
+    svg_code = bereinige_svg(svg_code)
         
     # CSS-Wrapper: Erzwingt flexible Skalierung auf 100% Breite ohne Scrollbalken
     html_wrapper = f"""
@@ -311,7 +329,7 @@ def json_zu_svg(json_str):
 
         for s in shapes:
             t = s.get("type")
-            c = s.get("color", "#ffffff")
+            c = esc(s.get("color", "#ffffff"))
             if t == "dot":
                 x, y = s.get("x", 0), s.get("y", 0)
                 svg += f'<circle cx="{x}" cy="{y}" r="11" fill="{c}" stroke="#ffffff" stroke-width="2" />'
@@ -329,7 +347,7 @@ def json_zu_svg(json_str):
             elif t == "text":
                 x, y = s.get("x", 0), s.get("y", 0)
                 for i, l in enumerate(str(s.get("text", "")).split("\\n")):
-                    svg += f'<text x="{x-10}" y="{y+10+(i*18)}" font-family="Arial" font-weight="bold" font-size="15px" fill="#000000">{l}</text>'
+                    svg += f'<text x="{x-10}" y="{y+10+(i*18)}" font-family="Arial" font-weight="bold" font-size="15px" fill="#000000">{esc(l)}</text>'
             elif t == "utensil":
                 u, x, y = s.get("uType"), s.get("x", 0), s.get("y", 0)
                 if u == "ball": svg += f'<circle cx="{x}" cy="{y}" r="6" fill="#ffffff" stroke="#000000" stroke-width="2" />'
@@ -354,7 +372,7 @@ def generiere_druck_html(einheits_titel, datum_str, phasen_liste):
     <html lang="de">
     <head>
         <meta charset="utf-8">
-        <title>{einheits_titel}</title>
+        <title>{esc(einheits_titel)}</title>
         <style>
             @page {{ size: A4 portrait; margin: 12mm; }}
             body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; color: #0f172a; margin: 0; padding: 0; background-color: #fff; line-height: 1.3; font-size: 11pt; }}
@@ -383,7 +401,7 @@ def generiere_druck_html(einheits_titel, datum_str, phasen_liste):
         
         <div class="header">
             <div>
-                <h1>⚽ {einheits_titel}</h1>
+                <h1>⚽ {esc(einheits_titel)}</h1>
                 <span style="font-size: 10pt; color: #475569;">FC Alsterbrüder U13 – Trainingsplan</span>
             </div>
             <div class="meta">
@@ -400,6 +418,7 @@ def generiere_druck_html(einheits_titel, datum_str, phasen_liste):
             
         if svg_code.startswith('['):
             svg_code = json_zu_svg(svg_code)
+        svg_code = bereinige_svg(svg_code)
             
         # Texte intelligent zusammenführen
         text_content = p.get('aufbau', '').strip()
@@ -412,11 +431,11 @@ def generiere_druck_html(einheits_titel, datum_str, phasen_liste):
 
         html_content += f"""
         <div class="phase-box">
-            <div class="phase-title">{p.get('phase', p.get('phase_title', 'Phase'))}: {p.get('name', p.get('exercise_name', 'Übung'))}</div>
+            <div class="phase-title">{esc(p.get('phase', p.get('phase_title', 'Phase')))}: {esc(p.get('name', p.get('exercise_name', 'Übung')))}</div>
             <div class="content-grid">
                 <div class="text-col">
                     <span class="section-label">🛠️ Beschreibung & Coaching:</span>
-                    <p class="section-text">{text_content}</p>
+                    <p class="section-text">{esc(text_content)}</p>
                 </div>
                 <div class="gfx-col">
                     {svg_code if ("<svg" in svg_code) else "<span style='font-size: 8pt; color: #94a3b8;'>Keine Skizze</span>"}
@@ -1655,40 +1674,124 @@ def generiere_echte_ki_challenges(thema, api_key):
 # ==============================================================================
 # 3. GENERATOR FÜR TRAININGSPLAN (MIT DIAGNOSE & ANTI-KOPIER-SPERRE)
 # ==============================================================================
-def erstelle_ki_planer_prompt(anzahl_spieler, gewaehlte_phasen_bool, db_exercises, anzahl_tw="Egal"):
-    """Baut den KI-Prompt inklusive Spieler- und Torhüter-Vorgaben auf."""
-    if db_exercises:
-        # Wir nehmen bis zu 15 Übungen als Inspiration, da die bloße Existenz in der DB das "Gütesiegel" ist
-        ex_summary = [f"- [{e.get('name', 'Übung')}] (Phase: {e.get('phase', '-')}, Schwerpunkt: {e.get('schwerpunkt', '-')})" for e in db_exercises[-15:]]
-        db_kontext = "\n".join(ex_summary)
-    else:
-        db_kontext = "Noch keine Übungen in der Datenbank vorhanden."
+# --- STANDARD-RAHMENBEDINGUNGEN DES KI-PLANERS (im Planer änderbar) ---
+STANDARD_FELD = "Viertelfeld (ca. 35x50 m)"
+STANDARD_MATERIAL = "max. 2 Jugendtore, 4 Minitore, Hütchen und Stangen"
+STANDARD_DAUER_ANTEILE = [15, 20, 15, 25, 25]  # Prozent der Gesamtzeit je Phase
 
+# Gedächtnis: Sollen erzeugte Pläne dauerhaft in der Datenbank gespeichert werden?
+# True = im neuen Feld "ki_plan_verlauf" der Datenbank (von Pascal am 17.12.2026 freigegeben)
+KI_VERLAUF_SPEICHERN = True
+KI_VERLAUF_MAX = 8
+
+def berechne_phasen_dauer(gesamt_min):
+    """Verteilt die Gesamtzeit auf die 5 Phasen (gerundet auf 5 Minuten)."""
+    dauer = [max(5, int(round(gesamt_min * a / 100 / 5)) * 5) for a in STANDARD_DAUER_ANTEILE]
+    dauer[-1] = max(5, dauer[-1] + (gesamt_min - sum(dauer)))
+    return dauer
+
+def lade_ki_verlauf():
+    """Die letzten erzeugten Pläne (neueste zuerst)."""
+    if KI_VERLAUF_SPEICHERN:
+        return st.session_state.data.get("ki_plan_verlauf", [])
+    return st.session_state.get("ki_plan_verlauf", [])
+
+def merke_ki_plan(plan, schwerpunkt=""):
+    """Speichert einen neuen Plan im Gedächtnis (Datum, Schwerpunkt, Übungsnamen je Phase)."""
+    eintrag = {
+        "datum": datetime.now().strftime("%Y-%m-%d"),
+        "schwerpunkt": schwerpunkt,
+        "uebungen": [f"{u.get('phase_title', '')}: {u.get('exercise_name', '')}" for u in plan
+                     if u.get("exercise_name") and not str(u.get("exercise_name")).startswith(("Nicht generiert", "Fehler"))],
+    }
+    if not eintrag["uebungen"]:
+        return
+    verlauf = [eintrag] + list(lade_ki_verlauf())
+    verlauf = verlauf[:KI_VERLAUF_MAX]
+    if KI_VERLAUF_SPEICHERN:
+        st.session_state.data["ki_plan_verlauf"] = verlauf
+        speichere_daten(st.session_state.data)
+    else:
+        st.session_state["ki_plan_verlauf"] = verlauf
+
+def waehle_vorlagen_uebungen(db_exercises, phasen_index, schwerpunkt="", anzahl=3):
+    """Sucht passende Übungen einer Phase aus der Sammlung, bei Schwerpunkt passende zuerst."""
+    phase_name = PHASEN_NAMEN[phasen_index].lower()
+    kurz = phase_name.split(":")[-1].strip().split(" ")[0]  # z. B. "aufwärmen", "passspiel"
+    passende = []
+    for ex in db_exercises:
+        ex_phase = str(ex.get("phase", ex.get("phase_title", ""))).lower()
+        if ex_phase and (ex_phase in phase_name or phase_name in ex_phase or kurz in ex_phase):
+            passende.append(ex)
+    if schwerpunkt:
+        sw = schwerpunkt.lower()
+        passende.sort(key=lambda e: sw not in f"{e.get('name', '')} {e.get('schwerpunkt', '')} {e.get('aufbau', '')}".lower())
+    else:
+        passende = passende[::-1]  # neueste zuerst
+    return passende[:anzahl]
+
+def erstelle_ki_planer_prompt(anzahl_spieler, gewaehlte_phasen_bool, db_exercises, anzahl_tw="Egal",
+                              schwerpunkt="", feld=STANDARD_FELD, material=STANDARD_MATERIAL,
+                              phasen_dauer=None, verlauf=None):
+    """Baut den KI-Prompt inklusive Spieler-, Torhüter-, Zeit- und Material-Vorgaben auf."""
     if isinstance(gewaehlte_phasen_bool, bool):
         gewaehlte_phasen_bool = [True, True, True, True, gewaehlte_phasen_bool]
+    schwerpunkt = (schwerpunkt or "").strip()
+    phasen_dauer = phasen_dauer or berechne_phasen_dauer(90)
+
+    # Vorlagen aus der Trainer-Datenbank: je angeforderter Phase bis zu 3 Übungen MIT Inhalt
+    vorlagen_bloecke = []
+    for idx, aktiv in enumerate(gewaehlte_phasen_bool):
+        if not aktiv:
+            continue
+        for ex in waehle_vorlagen_uebungen(db_exercises or [], idx, schwerpunkt):
+            inhalt = re.sub(r"\s+", " ", str(ex.get("aufbau", ""))).strip()[:350]
+            vorlagen_bloecke.append(f"- {PHASEN_NAMEN[idx]} | {ex.get('name', 'Übung')} ({ex.get('spieler', '-')}): {inhalt}")
+    db_kontext = "\n".join(vorlagen_bloecke) if vorlagen_bloecke else "Noch keine passenden Übungen in der Datenbank vorhanden."
 
     anzufordernde_phasen = []
     for idx, (titel, aktiv) in enumerate(zip(PHASEN_NAMEN, gewaehlte_phasen_bool), 1):
         if aktiv:
-            anzufordernde_phasen.append(f'- Phase {idx}: "{titel}"')
-    
+            anzufordernde_phasen.append(f'- Phase {idx}: "{titel}" (Dauer: {phasen_dauer[idx - 1]} Minuten)')
     phasen_text = "\n".join(anzufordernde_phasen)
+
+    if schwerpunkt:
+        schwerpunkt_text = (f"### SCHWERPUNKT DER EINHEIT: {schwerpunkt}\n"
+                            "- Alle Phasen sollen diesen Schwerpunkt aufgreifen und logisch aufeinander aufbauen "
+                            "(von einfach/isoliert zu komplex/spielnah).\n"
+                            "- Halte die Inhalte altersgerecht und einfach erklärbar.\n")
+    else:
+        schwerpunkt_text = ("### SCHWERPUNKT DER EINHEIT: keiner (freies Training)\n"
+                            "- Plane abwechslungsreiche, spielerische Übungen mit viel Ballkontakt und Spaß, ohne festes Taktikthema.\n")
+
+    if verlauf:
+        zeilen = []
+        for v in verlauf[:KI_VERLAUF_MAX]:
+            sw = f" (Schwerpunkt: {v.get('schwerpunkt')})" if v.get("schwerpunkt") else ""
+            zeilen.append(f"- {v.get('datum', '')}{sw}: " + "; ".join(v.get("uebungen", [])))
+        verlauf_text = ("### BEREITS TRAINIERT (letzte Einheiten, NICHT wiederholen):\n" + "\n".join(zeilen) +
+                        "\n- Wähle andere Übungen und Organisationsformen als oben. Wiederhole keine Übungsnamen.\n")
+    else:
+        verlauf_text = ""
 
     return f"""
 Erstelle hochqualitative, altersgerechte Fußball-Übungen für eine U13-Mannschaft (Goldenes Lernalter).
 RAHMENBEDINGUNGEN FÜR JEDE ÜBUNG:
-- Feldgröße: EXAKT EIN VIERTELFELD (ca. 35x50 Meter). Gebe bei den Übungen konkrete Meter-Maße an, die optimal in dieses Feld passen!
+- Feldgröße: {feld}. Gebe bei den Übungen konkrete Meter-Maße an, die optimal in dieses Feld passen!
 - Spieleranzahl: {anzahl_spieler} Feldspieler. Alle Spieler müssen durchgängig aktiv sein (Vermeidung von langen Warteschlangen).
 - Verfügbare Torhüter (TW): {anzahl_tw}. (Passe die Tore/Zielformen strikt an die Anzahl der Torhüter an! Bei 0 TW nutze Minitore/Dribbellinien, bei 1 TW z. B. 1 Jugendtor + Minitore als Konterziele, bei 2 TW 2 Jugendtore).
-- Verfügbares Material: Maximal 2 Jugendtore, 4 Minitore, Hütchen und Stangen. Plane absolut nichts, was dieses Material übersteigt.
+- Verfügbares Material: {material}. Plane absolut nichts, was dieses Material übersteigt.
+- Gesamtdauer: {sum(phasen_dauer)} Minuten. Halte die angegebene Dauer je Phase ein (inkl. Erklärung und Pausen).
 
-### DEINE INSPIRATIONSQUELLE (DIE TRAINER-DATENBANK):
+{schwerpunkt_text}
+{verlauf_text}
+### DEINE INSPIRATIONSQUELLE (ÜBUNGEN AUS DER TRAINER-DATENBANK):
 {db_kontext}
 
 ### REGELN FÜR DIE ÜBUNGS-GENERIERUNG:
-- Lass dich stark von den oben gelisteten Übungen aus der Datenbank inspirieren (Stil, Organisationsformen, Schwerpunkte).
+- Lass dich vom Stil, den Organisationsformen und dem Niveau der Datenbank-Übungen inspirieren.
 - Bringe aber gleichzeitig frische, neue Ideen und clevere Abwandlungen ein, damit das Training für die U13 spannend bleibt!
-- Kombiniere die bewährte Trainer-DNA mit neuen Impulsen. Erschaffe kreative Übungen, die so in der Datenbank noch nicht existieren.
+- Kopiere keine Datenbank-Übung 1:1, sondern erschaffe neue Varianten.
 
 ERSTELLE NEUE ÜBUNGEN AUSSCHLIESSLICH FÜR FOLGENDE PHASEN:
 {phasen_text}
@@ -1699,7 +1802,8 @@ AUSGABE FORMAT (GIB AUSSCHLIESSLICH EIN VALIDES JSON ARRAY FÜR DIE ANGEFORDERTE
     "phase_num": 1,
     "phase_title": "Phase 1: Aufwärmen",
     "exercise_name": "Name der Übung",
-    "spieler_bereich": "{anzahl_spieler - 2}-{anzahl_spieler + 2} Spieler",
+    "dauer_min": {phasen_dauer[0]},
+    "spieler_bereich": "{max(anzahl_spieler - 2, 2)}-{anzahl_spieler + 2} Spieler",
     "tw_info": "{anzahl_tw}",
     "setup_text": "Aufbau...",
     "flow_text": "Ablauf...",
@@ -1708,7 +1812,8 @@ AUSGABE FORMAT (GIB AUSSCHLIESSLICH EIN VALIDES JSON ARRAY FÜR DIE ANGEFORDERTE
 ]
 """
 
-def generiere_ki_einheit_5_phasen(anzahl_spieler, gewaehlte_phasen_bool, api_key, db_exercises=None, alter_plan=None, anzahl_tw="Egal"):
+def generiere_ki_einheit_5_phasen(anzahl_spieler, gewaehlte_phasen_bool, api_key, db_exercises=None, alter_plan=None, anzahl_tw="Egal",
+                                  schwerpunkt="", feld=STANDARD_FELD, material=STANDARD_MATERIAL, phasen_dauer=None, verlauf=None):
     if isinstance(gewaehlte_phasen_bool, bool):
         gewaehlte_phasen_bool = [True, True, True, True, gewaehlte_phasen_bool]
 
@@ -1716,7 +1821,8 @@ def generiere_ki_einheit_5_phasen(anzahl_spieler, gewaehlte_phasen_bool, api_key
         st.warning("Bitte wähle mindestens eine Phase zum Generieren aus!")
         return alter_plan or []
 
-    prompt = erstelle_ki_planer_prompt(anzahl_spieler, gewaehlte_phasen_bool, db_exercises or [], anzahl_tw)
+    prompt = erstelle_ki_planer_prompt(anzahl_spieler, gewaehlte_phasen_bool, db_exercises or [], anzahl_tw,
+                                       schwerpunkt, feld, material, phasen_dauer, verlauf)
     raw_text = ""
     try:
         raw_text = get_gemini_json_text(prompt, api_key)
@@ -1766,7 +1872,7 @@ def generiere_ki_einheit_5_phasen(anzahl_spieler, gewaehlte_phasen_bool, api_key
         return alter_plan
 
 # --- FUNKTION: KI-TRAININGSPLAN ÜBER CHAT ANPASSEN ---
-def anpassung_ki_einheit_chat(aktueller_plan, user_msg, api_key):
+def anpassung_ki_einheit_chat(aktueller_plan, user_msg, api_key, feld=STANDARD_FELD, material=STANDARD_MATERIAL):
     if not api_key: return None
     
     plan_json_str = json.dumps(aktueller_plan, ensure_ascii=False)
@@ -1779,7 +1885,7 @@ Der Trainer hat folgenden Änderungswunsch zu diesem Plan:
 "{user_msg}"
 
 Passe den Plan entsprechend an. 
-Bedenke unsere Ressourcen: Viertelfeld, max. 2 Jugendtore, 4 Minitore, Hütchen und Stangen.
+Bedenke unsere Ressourcen: {feld}, {material}. Behalte die Dauer je Phase (dauer_min) bei, außer der Trainer wünscht etwas anderes.
 
 GIB AUSSCHLIESSLICH EIN SAUBERES JSON-ARRAY ZURÜCK!
 Die Struktur muss exakt so bleiben, wie du sie erhalten hast (mit allen 5 Phasen, phase_num, exercise_name, etc.).
@@ -1826,9 +1932,6 @@ def generiere_ki_skizze(uebungs_text, api_key):
     try:
         raw_text = get_gemini_json_text(prompt, api_key)
         
-        if raw_text: 
-            raw_text = raw_text.replace("\\", "")
-            
         # Plan A: Versuchen, das JSON sauber zu laden
         try:
             data = json.loads(extract_json_array(raw_text))
@@ -1844,7 +1947,8 @@ def generiere_ki_skizze(uebungs_text, api_key):
         if not svg or "<svg" not in svg:
             match = re.search(r"(<svg.*?</svg>)", raw_text, re.IGNORECASE | re.DOTALL)
             if match:
-                svg = match.group(1)
+                # Escape-Zeichen aus kaputtem JSON entfernen (nur hier, damit gültiges JSON nicht beschädigt wird)
+                svg = match.group(1).replace('\\"', '"').replace("\\'", "'").replace("\\n", " ").replace("\\/", "/")
                 
         if not svg:
             raise ValueError("Kein <svg> Tag im generierten Code gefunden.")
@@ -2123,6 +2227,10 @@ def speichere_daten(data):
         backup_path = os.path.join("backups", f"alsterbrueder_backup_{timestamp}.json")
         with open(backup_path, "w", encoding="utf-8") as f:
             f.write(payload_str)
+        # Nur die letzten 30 Sicherungen behalten
+        alte_backups = sorted(f for f in os.listdir("backups") if f.startswith("alsterbrueder_backup_") and f.endswith(".json"))
+        for datei in alte_backups[:-30]:
+            os.remove(os.path.join("backups", datei))
             
     except Exception as e:
         st.error(f"❌ lokaler Speicherfehler (SQLite): {e}")
@@ -2181,6 +2289,11 @@ def bestaetige_loeschen(button_key, button_label, container=None):
         st.session_state.pop("loesch_offen", None)
         st.rerun()
     return False
+
+# --- PIN-SPERRE: gemeinsamer Zähler für Fehlversuche (bleibt bis zum Neustart der App erhalten) ---
+@st.cache_resource
+def pin_sperren():
+    return {}
 
 # --- SIDEBAR: PASSWORT-SCHUTZ & PERSISTENTER SPIELER LOGIN ---
 with st.sidebar:
@@ -2260,6 +2373,8 @@ with st.sidebar:
     st.markdown("### 🏃‍♂️ Spieler-Login")
     
     logged_in_player = None
+    PIN_MAX_VERSUCHE = 5
+    PIN_SPERRE_MINUTEN = 10
     if nur_spieler:
         spieler_namen_liste = ["-- Bitte wählen --"] + sorted([sp["name"] for sp in nur_spieler])
         
@@ -2269,12 +2384,33 @@ with st.sidebar:
         
         if gewaehlter_spieler_login != "-- Bitte wählen --" and eingabe_pin:
             target_p = next((x for x in nur_spieler if x["name"] == gewaehlter_spieler_login), None)
-            if target_p and target_p.get("pin") == eingabe_pin.strip():
-                logged_in_player = target_p
-                st.success(f"Hi {gewaehlter_spieler_login}! 👋")
+            # PIN-Sperre: gilt für alle Besucher gemeinsam und auch nach dem Neuladen der Seite
+            eintrag = pin_sperren().setdefault(gewaehlter_spieler_login, {"fehler": 0, "gesperrt_bis": None})
+            jetzt = datetime.now()
+            versuch = (gewaehlter_spieler_login, eingabe_pin.strip())
+
+            if eintrag["gesperrt_bis"] and jetzt < eintrag["gesperrt_bis"]:
+                rest = int((eintrag["gesperrt_bis"] - jetzt).total_seconds() // 60) + 1
+                st.error(f"🔒 Zu viele falsche Versuche. Bitte in {rest} Minuten erneut probieren.")
             elif target_p and not target_p.get("pin"):
                 st.warning("Für dich wurde noch keine PIN hinterlegt. Frage deinen Trainer!")
-            else: st.error("Falsche PIN! ❌")
+            elif target_p and hmac.compare_digest(str(target_p.get("pin")).encode("utf-8"), eingabe_pin.strip().encode("utf-8")):
+                eintrag["fehler"], eintrag["gesperrt_bis"] = 0, None
+                logged_in_player = target_p
+                st.success(f"Hi {gewaehlter_spieler_login}! 👋")
+            else:
+                # Jeder neue Versuch zählt nur einmal (nicht bei jedem Neuladen der Seite erneut)
+                if st.session_state.get("letzter_pin_versuch") != versuch:
+                    st.session_state["letzter_pin_versuch"] = versuch
+                    eintrag["fehler"] += 1
+                    if eintrag["fehler"] >= PIN_MAX_VERSUCHE:
+                        eintrag["fehler"] = 0
+                        eintrag["gesperrt_bis"] = jetzt + timedelta(minutes=PIN_SPERRE_MINUTEN)
+                if eintrag["gesperrt_bis"] and jetzt < eintrag["gesperrt_bis"]:
+                    st.error(f"🔒 Zu viele falsche Versuche. Bitte in {PIN_SPERRE_MINUTEN} Minuten erneut probieren.")
+                else:
+                    rest_versuche = PIN_MAX_VERSUCHE - eintrag["fehler"]
+                    st.error(f"Falsche PIN! ❌ (noch {rest_versuche} {'Versuch' if rest_versuche == 1 else 'Versuche'})")
 
 @st.cache_data(show_spinner=False)
 def berechne_statistiken(spieler, erlaubte_typen=None):
@@ -2294,6 +2430,28 @@ def berechne_statistiken(spieler, erlaubte_typen=None):
                 g_str = str(m["goalsStr"]).strip()
                 if g_str: tore_gesamt += len(g_str.split(","))
             vorlagen_gesamt += int(m.get("assists", 0))
+
+    # Spiele zählen: geloggte Spiele + SpielerPlus-Spiele (nur mit Zusage/Anwesenheit).
+    # Ein Spiel am selben Tag zählt nur einmal, auch wenn es in beiden Quellen steht.
+    def _tag(datum):
+        d = str(datum).strip().split(" ")[0]
+        try:
+            if "." in d:
+                return datetime.strptime(d, "%d.%m.%Y").strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+        return d[:10]
+
+    SPIEL_WOERTER = ("spiel", "match", "game", "turnier", "liga", "pokal")
+    spiel_tage = set()
+    for i, m in enumerate(spiele):
+        if m.get("played", True) and m.get("team", "Blau") in ["Blau", "Gelb", "Ersatz"]:
+            spiel_tage.add(_tag(m.get("date", "")) or f"log_{i}")
+    for t in spieler.get("training", []):
+        typ = str(t.get("type", "")).lower()
+        if t.get("present") and "training" not in typ and any(w in typ for w in SPIEL_WOERTER):
+            spiel_tage.add(_tag(t.get("date", "")))
+    spiele_gesamt = len(spiel_tage)
 
     nr_val = spieler.get("number", "")
     nr = int(nr_val) if str(nr_val).isdigit() else None
@@ -2414,6 +2572,18 @@ def generiere_duo_pitch_html(t_blau, b_blau_list, layout_blau, t_gelb, b_gelb_li
     """
     return html_code
 
+# --- OPTIONALES ELTERN-PASSWORT ---
+# Nur aktiv, wenn in den Secrets ELTERN_PASSWORT gesetzt ist. Trainer und angemeldete Spieler brauchen es nicht.
+eltern_passwort = get_secret_value("ELTERN_PASSWORT", "")
+if eltern_passwort and not is_trainer and not logged_in_player:
+    st.subheader("🔒 FC Alsterbrüder U13")
+    st.info("Diese Seite enthält Daten der Spieler und ist nur für das Team und die Eltern gedacht. Spieler melden sich links mit ihrer PIN an.")
+    eltern_eingabe = st.text_input("Eltern-Passwort:", type="password", key="eltern_auth")
+    if not (eltern_eingabe and hmac.compare_digest(eltern_eingabe.encode("utf-8"), eltern_passwort.encode("utf-8"))):
+        if eltern_eingabe:
+            st.error("Falsches Passwort.")
+        st.stop()
+
 # --- UI: NAVIGATION REORGANISIEREN ---
 available_tabs = ["📊 Übersicht", "📜 Team-DNA", "📐 Standards", "🔍 Spieler-Profile", "📖 Spielübersicht", "🎮 Challenge & Quiz"]
 
@@ -2472,12 +2642,12 @@ if selected_tab == "📊 Übersicht":
         statistiken.sort(key=lambda x: x["Beteiligung"], reverse=True)
         df = pd.DataFrame(statistiken)
         
-        st.dataframe(df.drop(columns=["Badges"]), column_config={
+        # Tore, Vorlagen und Scorer werden aktuell nicht getrackt und daher nicht angezeigt
+        st.dataframe(df.drop(columns=["Badges", "⚽ Tore", "🅰️ Vorlagen", "🌟 Scorer"]), column_config={
             "Nr.": st.column_config.NumberColumn("Nr.", format="%d"), "Name": st.column_config.TextColumn("Spielername"), 
             "Positionen": st.column_config.TextColumn("Positionen"), "Beteiligung": st.column_config.ProgressColumn("Trainingsbeteiligung", min_value=0, max_value=100, format="%d%%"), 
             "🏃‍♂️ Spiele": st.column_config.NumberColumn("🏃‍♂️ Spiele", format="%d"), "📸 Siegerfotos": st.column_config.NumberColumn("📸 Siegerfotos", format="%d"),
-            "Meilenstein": st.column_config.TextColumn("Meilenstein-Status"), 
-            "⚽ Tore": st.column_config.NumberColumn("⚽ Tore", format="%d"), "🅰️ Vorlagen": st.column_config.NumberColumn("🅰️ Vorlagen", format="%d"), "🌟 Scorer": st.column_config.NumberColumn("🌟 Scorer", format="%d")
+            "Meilenstein": st.column_config.TextColumn("Meilenstein-Status")
         }, hide_index=True, use_container_width=True)
         
         st.divider(); st.markdown("### 🥇 Der Trainings-Meilenstein-Club")
@@ -2498,19 +2668,15 @@ if selected_tab == "📊 Übersicht":
         st.write(""); st.divider(); st.markdown("### 👑 Alsterbrüder Leaderboard")
         h_col1, h_col2, h_col3 = st.columns(3)
         top_tr = df.sort_values(by="Beteiligung", ascending=False).iloc[0]
-        top_go = df.sort_values(by="⚽ Tore", ascending=False).iloc[0]
-        top_sc = df.sort_values(by="🌟 Scorer", ascending=False).iloc[0]
         
         # Top-Siegerfoto Spieler berechnen
         top_winner_p = max(nur_spieler, key=lambda x: x.get("winner_pics_count", 0), default=None)
         top_winner_name = top_winner_p["name"] if top_winner_p and top_winner_p.get("winner_pics_count", 0) > 0 else "-"
         top_winner_count = top_winner_p.get("winner_pics_count", 0) if top_winner_p else 0
 
-        h_col1, h_col2, h_col3, h_col4 = st.columns(4)
+        h_col1, h_col2 = st.columns(2)
         h_col1.metric("🔥 Trainings-König", top_tr["Name"], f"{top_tr['Beteiligung']}% Beteiligung")
-        h_col2.metric("🎯 Top-Torjäger", top_go["Name"], f"{top_go['⚽ Tore']} Tore")
-        h_col3.metric("🌟 Scorer-König", top_sc["Name"], f"{top_sc['🌟 Scorer']} Pkt ({top_sc['⚽ Tore']}T / {top_sc['🅰️ Vorlagen']}V)")
-        h_col4.metric("📸 Siegerfoto-King", top_winner_name, f"{top_winner_count}x auf dem Foto")
+        h_col2.metric("📸 Siegerfoto-King", top_winner_name, f"{top_winner_count}x auf dem Foto")
 
         st.write(""); st.divider(); st.markdown("### 📊 Team-Statistiken (Fokus-Ansicht)")
         fca_blue = "#1e3a8a"
@@ -2518,11 +2684,8 @@ if selected_tab == "📊 Übersicht":
         fca_colors = ["#1e3a8a", "#facc15", "#2563eb", "#eab308", "#3b82f6"]
         
         df_bet_top5 = df.sort_values(by="Beteiligung", ascending=False).head(5)
-        df_tore_top5 = df.sort_values(by="⚽ Tore", ascending=False).head(5)
-        df_scorer_top5 = df[df["🌟 Scorer"] > 0].sort_values(by="🌟 Scorer", ascending=False).head(5)
-        
-        c_col1, c_col2, c_col3 = st.columns(3)
-        
+        c_col1 = st.container()
+
         with c_col1:
             fig_bet = px.bar(df_bet_top5, x="Name", y="Beteiligung", text=df_bet_top5["Beteiligung"].apply(lambda x: f"{x}%"), color_discrete_sequence=[fca_blue])
             fig_bet.update_traces(textposition="outside")
@@ -2531,23 +2694,6 @@ if selected_tab == "📊 Übersicht":
             st.markdown("<p style='text-align:center;'><b>📈 Trainingsbeteiligung (Top 5)</b></p>", unsafe_allow_html=True)
             st.plotly_chart(fig_bet, use_container_width=True, config={'displayModeBar': False, 'include_mathjax': False})
             
-        with c_col2:
-            fig_tore = px.bar(df_tore_top5, x="Name", y="⚽ Tore", text="⚽ Tore", color_discrete_sequence=[fca_yellow])
-            fig_tore.update_traces(textposition="outside")
-            fig_tore.update_layout(xaxis_title=None, yaxis_title=None, margin=dict(l=10, r=10, t=10, b=10), height=280, plot_bgcolor="rgba(0,0,0,0)")
-            fig_tore.update_yaxes(showgrid=True, gridcolor="rgba(200,200,200,0.15)", range=[0, max(df_tore_top5["⚽ Tore"].max() + 1 if not df_tore_top5.empty else 5, 5)])
-            st.markdown("<p style='text-align:center;'><b>⚽ Top Torschützen (Top 5)</b></p>", unsafe_allow_html=True)
-            st.plotly_chart(fig_tore, use_container_width=True, config={'displayModeBar': False, 'include_mathjax': False})
-            
-        with c_col3:
-            if not df_scorer_top5.empty:
-                fig_pie = px.pie(df_scorer_top5, values="🌟 Scorer", names="Name", hole=0.4, color_discrete_sequence=fca_colors)
-                fig_pie.update_layout(margin=dict(l=10, r=10, t=10, b=10), height=280, legend=dict(orientation="h", yanchor="bottom", y=-0.2, xanchor="center", x=0.5))
-                st.markdown("<p style='text-align:center;'><b>🌟 Scorer-Verteilung (Top 5)</b></p>", unsafe_allow_html=True)
-                st.plotly_chart(fig_pie, use_container_width=True, config={'displayModeBar': False, 'include_mathjax': False})
-            else: 
-                st.markdown("<p style='text-align:center;'><b>🌟 Scorer-Verteilung</b></p>", unsafe_allow_html=True)
-                st.info("Noch keine Scorer registriert.")
     else: st.info("Keine Spieler im Kader.")
 
 # --- 📜 TAB 1.5: TEAM-DNA ---
@@ -2960,7 +3106,7 @@ if selected_tab == "🔍 Spieler-Profile":
             <div style="font-size: 45px; position: absolute; right: 20px; top: 15px; opacity: 0.25;">⚽</div>
             <div style="clear: both; height: 10px;"></div>
             <div style="text-align: center; font-size: 20px; margin-bottom: 12px; border-bottom: 2px solid #facc15; padding-bottom: 4px; text-transform: uppercase; letter-spacing: 1px;">
-                {p['name']}
+                {esc(p['name'])}
             </div>
             <div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 24px;">
                 <div style="width: 45%; text-align: left;">
@@ -2975,7 +3121,7 @@ if selected_tab == "🔍 Spieler-Profile":
                 </div>
             </div>
             <div style="position: absolute; bottom: 10px; left: 0; width: 100%; text-align: center; font-size: 11px; font-family: sans-serif; color: rgba(255,255,255,0.7); letter-spacing: 0.5px;">
-                FC Alsterbrüder U13 • Nr. {p.get('number', '-')}
+                FC Alsterbrüder U13 • Nr. {esc(p.get('number', '-'))}
             </div>
         </div>
         """
@@ -3048,11 +3194,11 @@ if selected_tab == "📖 Spielübersicht":
         res_col1, res_col2 = st.columns(2)
         with res_col1:
             st.markdown("<div style='color:#1e3a8a; font-weight:bold; margin-bottom:5px;'>🔵 Team Blau (4 Spiele):</div>", unsafe_allow_html=True)
-            txt_blau = " | ".join([f'<b>Sp. {i+1}:</b> {r}' for i, r in enumerate(sel_res_blau)])
+            txt_blau = " | ".join([f'<b>Sp. {i+1}:</b> {esc(r)}' for i, r in enumerate(sel_res_blau)])
             st.markdown(f"<div style='background-color:#eff6ff; border-left:4px solid #1e3a8a; padding:8px; border-radius:4px;'>{txt_blau}</div>", unsafe_allow_html=True)
         with res_col2:
             st.markdown("<div style='color:#b45309; font-weight:bold; margin-bottom:5px;'>🟡 Team Gelb (4 Spiele):</div>", unsafe_allow_html=True)
-            txt_gelb = " | ".join([f'<b>Sp. {i+1}:</b> {r}' for i, r in enumerate(sel_res_gelb)])
+            txt_gelb = " | ".join([f'<b>Sp. {i+1}:</b> {esc(r)}' for i, r in enumerate(sel_res_gelb)])
             st.markdown(f"<div style='background-color:#fffbef; border-left:4px solid #b45309; padding:8px; border-radius:4px;'>{txt_gelb}</div>", unsafe_allow_html=True)
         match_details = []
         for p in nur_spieler:
@@ -3060,15 +3206,13 @@ if selected_tab == "📖 Spielübersicht":
             if p_match:
                 t_val = p_match.get("team", "Blau" if p_match.get("played", True) else "Abwesend")
                 lbl = "🔵 Team Blau" if t_val == "Blau" else ("🟡 Team Gelb" if t_val == "Gelb" else ("🔄 Ersatzbank" if t_val == "Ersatz" else "❌ Nicht im Kader"))
-                match_details.append({"Nr.": int(p["number"]) if str(p["number"]).isdigit() else None, "Name": p["name"], "Team / Status": lbl, "⚽ Tore": p_match.get("goals", 0), "Vorlagen": p_match.get("assists", 0)})
+                match_details.append({"Nr.": int(p["number"]) if str(p["number"]).isdigit() else None, "Name": p["name"], "Team / Status": lbl})
         if match_details:
             df_details = pd.DataFrame(match_details).sort_values(by=["Team / Status", "Nr."], ascending=[True, True], na_position="last").reset_index(drop=True)
             st.write("")
-            c1, c2, c3 = st.columns(3)
-            c1.metric("Erzielte Tore (Gesamt)", df_details["⚽ Tore"].sum())
-            c2.metric("Gesamtvorlagen", df_details["Vorlagen"].sum())
-            c3.metric("Spieler aktiv", (df_details["Team / Status"] != "❌ Nicht im Kader").sum())
-            st.dataframe(df_details, column_config={"Nr.": st.column_config.NumberColumn("Nr.", format="%d"), "Name": st.column_config.TextColumn("Spielername"), "Team / Status": st.column_config.TextColumn("Einteilung"), "⚽ Tore": st.column_config.NumberColumn("Tore", format="%d"), "Vorlagen": st.column_config.NumberColumn("Vorlagen", format="%d")}, hide_index=True, use_container_width=True)
+            c1, c2 = st.columns(2)
+            c1.metric("Spieler aktiv", (df_details["Team / Status"] != "❌ Nicht im Kader").sum())
+            st.dataframe(df_details, column_config={"Nr.": st.column_config.NumberColumn("Nr.", format="%d"), "Name": st.column_config.TextColumn("Spielername"), "Team / Status": st.column_config.TextColumn("Einteilung")}, hide_index=True, use_container_width=True)
 
 # --- TAB 3.5: CHALLENGE & TAKTIK-QUIZ (INKLUSIVE ECHTER GEMINI KI) ---
 if selected_tab == "🎮 Challenge & Quiz":
@@ -3863,10 +4007,10 @@ if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
                 if score > hoechster_score: hoechster_score = score; bester = c
             if bester:
                 genutzte_namen.add(bester["name"])
-                nr_b = f'<span class="nr">#{bester["nr"]}</span>' if bester["nr"] else ''
+                nr_b = f'<span class="nr">#{esc(bester["nr"])}</span>' if bester["nr"] else ''
                 alle_kader_namen = [sp["name"] for sp in nur_spieler]
                 fuss_k = "(L)" if bester.get("foot") == "Links" else "(R)"
-                anzeige_name = f"{kurzes_namensformat(bester['name'], alle_kader_namen)} {fuss_k}"
+                anzeige_name = esc(f"{kurzes_namensformat(bester['name'], alle_kader_namen)} {fuss_k}")
                 return f'<div class="player" id="{team_id}_{rollen_id}" draggable="true" ondragstart="drag(event)">{nr_b}<span class="name-text">{anzeige_name}</span></div>'
             return ""
 
@@ -3908,10 +4052,10 @@ if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
 
         alle_kader_namen = [sp["name"] for sp in nur_spieler]
         def name_mit_fuss(x):
-            return f"{kurzes_namensformat(x['name'], alle_kader_namen)} {'(L)' if x.get('foot') == 'Links' else '(R)'}"
+            return esc(f"{kurzes_namensformat(x['name'], alle_kader_namen)} {'(L)' if x.get('foot') == 'Links' else '(R)'}")
             
         def nr_span(x):
-            return f'<span class="nr">#{x["nr"]}</span>' if x["nr"] else ""
+            return f'<span class="nr">#{esc(x["nr"])}</span>' if x["nr"] else ""
             
         b_blau_list = [f'<div class="player" id="bBlau_{i}" draggable="true" ondragstart="drag(event)">{nr_span(x)}<span class="name-text">{name_mit_fuss(x)}</span></div>' for i, x in enumerate(bench_blau)]
         b_gelb_list = [f'<div class="player" id="bGelb_{i}" draggable="true" ondragstart="drag(event)">{nr_span(x)}<span class="name-text">{name_mit_fuss(x)}</span></div>' for i, x in enumerate(bench_gelb)]
@@ -4034,7 +4178,7 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
 # # --- TAB 8: MAẞGESCHNEIDERTER KI 5-PHASEN TRAININGSPLANER ---
 if selected_tab == "📋 Trainingsplaner" and is_trainer:
     st.subheader("📋 Interaktiver Alsterbrüder 5-Phasen-Trainingsplaner")
-    st.caption("Massgeschneidert auf dein Viertelfeld (2 Jugendtore, 4 Minitore, Hütchen & Stangen)")
+    st.caption("Massgeschneidert auf deinen Platz: Feld, Material und Dauer stellst du unter ⚙️ Rahmenbedingungen ein.")
 
 
     p_tab_gen, p_tab_db, p_tab_draw, p_tab_pdf = st.tabs([
@@ -4119,7 +4263,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
             st.markdown("##### 🔍 Übungssammlung für heutigen Kader filtern:")
             b_f1, b_f2 = st.columns([1.5, 1])
             with b_f1:
-                b_sp_bereich = st.slider("Spieleranzahl-Bereich:", min_value=4, max_value=24, value=(6, 20), key="baukasten_sp_slider")
+                b_sp_bereich = st.slider("Spieleranzahl-Bereich:", min_value=4, max_value=max(30, len(nur_spieler)), value=(6, 20), key="baukasten_sp_slider")
                 b_min_sp, b_max_sp = b_sp_bereich
             with b_f2:
                 b_filter_tw = st.selectbox("Verfügbare Torhüter (TW):", ["Egal", "Ohne TW (0)", "1 TW", "2 TW"], key="baukasten_tw_select")
@@ -4210,7 +4354,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
     with p_tab_gen:
         c_conf1, c_col2 = st.columns([1, 1])
         with c_conf1:
-            anzahl_sp = st.number_input("Anzahl anwesender Spieler:", min_value=6, max_value=24, value=len(nur_spieler) if nur_spieler else 14)
+            anzahl_sp = st.number_input("Anzahl anwesender Spieler:", min_value=4, max_value=max(30, len(nur_spieler)), value=max(len(nur_spieler), 4) if nur_spieler else 14)
         with c_col2:
             anzahl_tw = st.selectbox("Verfügbare Torhüter (TW):", ["Egal", "Ohne TW (0)", "1 TW", "2 TW"], index=0, key="gen_tw_select")
 
@@ -4224,7 +4368,25 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
 
         gewaehlte_phasen = [p1_active, p2_active, p3_active, p4_active, p5_active]
 
-        if st.button("✨ Neue KI-Einheit auf dem Viertelfeld generieren", type="primary"):
+        # Optionaler Schwerpunkt: leer lassen = freies, abwechslungsreiches Training
+        ki_schwerpunkt = st.text_input(
+            "🎯 Schwerpunkt heute (optional):",
+            placeholder="z. B. Spieleröffnung, Pressing, Torabschluss – leer lassen für freies Training",
+            key="ki_schwerpunkt",
+        )
+
+        with st.expander("⚙️ Rahmenbedingungen (Dauer, Feld, Material)", expanded=False):
+            r_col1, r_col2 = st.columns(2)
+            ki_dauer_gesamt = r_col1.number_input("Gesamtdauer (Minuten):", min_value=30, max_value=150, value=90, step=5, key="ki_dauer")
+            ki_feld = r_col2.selectbox("Feldgröße:", [STANDARD_FELD, "Halbes Feld (ca. 50x65 m)", "Kleinfeld (ca. 25x35 m)", "Ganzes Feld (ca. 65x100 m)"], key="ki_feld")
+            ki_material = st.text_input("Verfügbares Material:", value=STANDARD_MATERIAL, key="ki_material")
+            ki_phasen_dauer = berechne_phasen_dauer(int(ki_dauer_gesamt))
+            st.caption("⏱️ Zeitaufteilung: " + " · ".join(f"P{i + 1}: {d} Min." for i, d in enumerate(ki_phasen_dauer)))
+            ki_verlauf = lade_ki_verlauf()
+            if ki_verlauf:
+                st.caption(f"🧠 Die KI kennt die letzten {len(ki_verlauf)} erzeugten Einheiten und vermeidet Wiederholungen.")
+
+        if st.button("✨ Neue KI-Einheit generieren", type="primary"):
             if not gemini_key:
                 st.error("⚠️ Kein Gemini API Key hinterlegt.")
             else:
@@ -4233,11 +4395,14 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                     alter_plan = st.session_state.get("aktueller_ki_plan", None)
                     
                     neue_einheit = generiere_ki_einheit_5_phasen(
-                        anzahl_sp, gewaehlte_phasen, gemini_key, db_ex, alter_plan, anzahl_tw
+                        anzahl_sp, gewaehlte_phasen, gemini_key, db_ex, alter_plan, anzahl_tw,
+                        schwerpunkt=ki_schwerpunkt, feld=ki_feld, material=ki_material,
+                        phasen_dauer=ki_phasen_dauer, verlauf=lade_ki_verlauf(),
                     )
                     
                     if neue_einheit:
                         st.session_state.aktueller_ki_plan = neue_einheit
+                        merke_ki_plan(neue_einheit, ki_schwerpunkt.strip())
                         st.toast("🎉 Übungen wurden aktualisiert!", icon="⚽")
 
         # ANZEIGE DES KI-GENERIEREN PLANS
@@ -4251,7 +4416,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                     with col_t:
                         st.markdown(f"#### Phase {ph.get('phase_num', idx+1)}: {ph.get('exercise_name', 'Übung')}")
                         st.caption(f"📌 **Kategorie:** {ph.get('phase_title', PHASEN_NAMEN[idx])}")
-                        st.caption(f"👥 **Geeignet für:** {ph.get('spieler_bereich', f'{anzahl_sp} Spieler')}")
+                        st.caption(f"👥 **Geeignet für:** {ph.get('spieler_bereich', f'{anzahl_sp} Spieler')}" + (f"  ·  ⏱️ **Dauer:** {ph.get('dauer_min')} Min." if ph.get('dauer_min') else ""))
                         st.markdown(f"**🛠️ Aufbau & Material:**\n{ph.get('setup_text', '-')}")
                         st.markdown(f"**🏃‍♂️ Ablauf & Regeln:**\n{ph.get('flow_text', '-')}")
                         st.markdown(f"**🗣️ Coaching-Tipps:** {ph.get('coaching_points', '-')}")
@@ -4299,7 +4464,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
             user_chat_msg = st.chat_input("Änderungswunsch eingeben (z. B. 'Mach Phase 3 zu einem 4v2 Rondo')...")
             if user_chat_msg:
                 with st.spinner("🤖 Gemini passt deinen Trainingsplan an..."):
-                    angepasst = anpassung_ki_einheit_chat(st.session_state.aktueller_ki_plan, user_chat_msg, gemini_key)
+                    angepasst = anpassung_ki_einheit_chat(st.session_state.aktueller_ki_plan, user_chat_msg, gemini_key, ki_feld, ki_material)
                     if angepasst:
                         st.session_state.aktueller_ki_plan = angepasst
                         st.success("Plan erfolgreich überarbeitet!")
@@ -4369,7 +4534,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                 filter_phase = st.selectbox("Nach Phase filtern:", ["Alle 5 Phasen"] + PHASEN_NAMEN)
                 
             with f_col2:
-                filter_sp_bereich = st.slider("Spieleranzahl-Bereich:", min_value=4, max_value=24, value=(6, 20))
+                filter_sp_bereich = st.slider("Spieleranzahl-Bereich:", min_value=4, max_value=max(30, len(nur_spieler)), value=(6, 20))
                 min_sp, max_sp = filter_sp_bereich
 
             with f_col3:
