@@ -2075,7 +2075,7 @@ def pruefe_pin(gespeichert, eingabe):
 # Für die Cloud werden leere Standardfelder weggelassen und ohne Leerzeichen gespeichert.
 # Beim Laden ergänzt lade_daten() diese Felder automatisch wieder; es gehen keine Daten verloren.
 CLOUD_KOMPRIMIEREN = True    # True = zusätzlich gepackt speichern (ca. 90 % kleiner), von Pascal am 17.12.2026 freigegeben
-LEERE_SPIELER_FELDER = {"video_url": "", "video_notes": "", "completed_challenges": [], "solved_quizzes": [], "pin": ""}
+LEERE_SPIELER_FELDER = {"video_url": "", "video_notes": "", "completed_challenges": [], "solved_quizzes": [], "pin": "", "videos": []}
 
 def bereite_cloud_daten(data):
     """Kopie der Daten ohne leere Standardfelder (nur für die Cloud)."""
@@ -2399,24 +2399,113 @@ def bestaetige_loeschen(button_key, button_label, container=None):
 def pin_sperren():
     return {}
 
+# --- ANGEMELDET BLEIBEN (signiertes Cookie im Browser, 30 Tage) ---
+# Das Cookie enthält Rolle, Spieler-ID, Ablaufdatum und einen Fingerabdruck und ist mit einem
+# geheimen Schlüssel signiert. Es steht nie in der Internetadresse.
+# Ändert sich das Trainer-Passwort (bzw. die PIN eines Spielers), werden alte Cookies ungültig.
+LOGIN_GUELTIG_TAGE = 30
+COOKIE_TRAINER = "fca_trainer"
+COOKIE_SPIELER = "fca_spieler"
+
+def _login_schluessel():
+    basis = get_secret_value("LOGIN_SECRET", "") + "|" + get_secret_value("TRAINER_PASSWORD", "")
+    return hashlib.sha256(("fca-login|" + basis).encode("utf-8")).digest()
+
+def erstelle_login_token(rolle, kennung, fingerabdruck=""):
+    ablauf = int((datetime.now() + timedelta(days=LOGIN_GUELTIG_TAGE)).timestamp())
+    inhalt = f"{rolle}|{kennung}|{ablauf}|{fingerabdruck}"
+    signatur = hmac.new(_login_schluessel(), inhalt.encode("utf-8"), hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(inhalt.encode("utf-8")).decode("ascii").rstrip("=") + "." + signatur
+
+def pruefe_login_token(token, rolle):
+    """Gibt (kennung, fingerabdruck) zurück, wenn das Cookie echt, passend und nicht abgelaufen ist."""
+    try:
+        teil, signatur = str(token).split(".", 1)
+        inhalt = base64.urlsafe_b64decode(teil + "=" * (-len(teil) % 4)).decode("utf-8")
+        erwartet = hmac.new(_login_schluessel(), inhalt.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(erwartet, signatur):
+            return None
+        t_rolle, kennung, ablauf, fingerabdruck = inhalt.split("|", 3)
+        if t_rolle != rolle or int(ablauf) < datetime.now().timestamp():
+            return None
+        return kennung, fingerabdruck
+    except Exception:
+        return None
+
+def pin_fingerabdruck(pin):
+    return hashlib.sha256(str(pin or "").encode("utf-8")).hexdigest()[:16]
+
+def lies_cookie(name):
+    if st.session_state.get(f"abgemeldet_{name}"):
+        return ""
+    try:
+        return st.context.cookies.get(name, "") or ""
+    except Exception:
+        return ""
+
+def schreibe_cookie(name, wert, max_alter_sekunden):
+    """Setzt oder löscht ein Cookie im Browser (unsichtbar, per kleinem Skript)."""
+    zeige_html(f"""<script>
+    (function() {{
+        var ziel = document;
+        try {{ if (window.parent && window.parent.document) {{ ziel = window.parent.document; }} }} catch (e) {{}}
+        var sicher = "";
+        try {{ if (window.parent.location.protocol === "https:") {{ sicher = "; secure"; }} }} catch (e) {{}}
+        ziel.cookie = "{name}=" + {json.dumps(wert)} + "; path=/; max-age={int(max_alter_sekunden)}; samesite=lax" + sicher;
+    }})();
+    </script>""", height=1)
+
+def _abmelden_trainer():
+    st.session_state["trainer_auth"] = ""
+    st.session_state[f"abgemeldet_{COOKIE_TRAINER}"] = True
+    st.session_state[f"cookie_loeschen_{COOKIE_TRAINER}"] = True
+    st.session_state.pop("trainer_cookie_gesetzt", None)
+
+def _abmelden_spieler():
+    st.session_state["player_pin_login"] = ""
+    st.session_state["player_select_login"] = "-- Bitte wählen --"
+    st.session_state[f"abgemeldet_{COOKIE_SPIELER}"] = True
+    st.session_state[f"cookie_loeschen_{COOKIE_SPIELER}"] = True
+    st.session_state.pop("spieler_cookie_gesetzt", None)
+
 # --- SIDEBAR: PASSWORT-SCHUTZ & PERSISTENTER SPIELER LOGIN ---
 with st.sidebar:
     st.markdown("### 🔐 Trainer-Bereich")
-    # Streamlit merkt sich das Passwort sicher im Hintergrund über den "key" Parameter
-    passwort_eingabe = st.text_input(
-        "Trainer-Passwort für Schreibrechte:", 
-        type="password",
-        key="trainer_auth"
-    )
-    
-    # Das Trainer-Passwort wird jetzt sicher aus der secrets.toml geladen
-    # Kein Ersatz-Passwort mehr im Code: Fehlt TRAINER_PASSWORD in den Secrets, ist der Trainer-Modus gesperrt
+    # Kein Ersatz-Passwort im Code: Fehlt TRAINER_PASSWORD in den Secrets, ist der Trainer-Modus gesperrt
     richtiges_passwort = get_secret_value("TRAINER_PASSWORD", "")
-    is_trainer = bool(richtiges_passwort) and hmac.compare_digest(
+
+    # Cookie-Aufräumen nach dem Abmelden
+    if st.session_state.pop(f"cookie_loeschen_{COOKIE_TRAINER}", False):
+        schreibe_cookie(COOKIE_TRAINER, "", 0)
+
+    # Gespeicherte Anmeldung ("Angemeldet bleiben") prüfen
+    trainer_per_cookie = bool(richtiges_passwort) and pruefe_login_token(lies_cookie(COOKIE_TRAINER), "trainer") is not None
+
+    trainer_merken = False
+    if trainer_per_cookie:
+        passwort_eingabe = ""
+    else:
+        passwort_eingabe = st.text_input(
+            "Trainer-Passwort für Schreibrechte:", 
+            type="password",
+            key="trainer_auth"
+        )
+        trainer_merken = st.checkbox("Angemeldet bleiben (30 Tage)", key="trainer_merken",
+                                     help="Nur auf deinem eigenen Gerät verwenden.")
+
+    is_trainer = trainer_per_cookie or (bool(richtiges_passwort) and hmac.compare_digest(
         passwort_eingabe.encode("utf-8"), richtiges_passwort.encode("utf-8")
-    )
+    ))
     if not richtiges_passwort:
         st.warning("⚠️ Kein TRAINER_PASSWORD in den Secrets hinterlegt. Der Trainer-Modus ist gesperrt.")
+
+    if is_trainer and trainer_merken and not st.session_state.get("trainer_cookie_gesetzt"):
+        schreibe_cookie(COOKIE_TRAINER, erstelle_login_token("trainer", "trainer"), LOGIN_GUELTIG_TAGE * 86400)
+        st.session_state["trainer_cookie_gesetzt"] = True
+        st.session_state.pop(f"abgemeldet_{COOKIE_TRAINER}", None)
+
+    if is_trainer:
+        st.button("🚪 Trainer abmelden", key="btn_trainer_abmelden", on_click=_abmelden_trainer, use_container_width=True)
     
     if is_trainer:
         st.success("👨‍🍳 Trainer-Modus aktiv")
@@ -2482,12 +2571,29 @@ with st.sidebar:
     logged_in_player = None
     PIN_MAX_VERSUCHE = 5
     PIN_SPERRE_MINUTEN = 10
-    if nur_spieler:
+    if st.session_state.pop(f"cookie_loeschen_{COOKIE_SPIELER}", False):
+        schreibe_cookie(COOKIE_SPIELER, "", 0)
+
+    # Gespeicherte Spieler-Anmeldung prüfen (ungültig, sobald die PIN geändert wurde)
+    spieler_per_cookie = None
+    _sp_token = pruefe_login_token(lies_cookie(COOKIE_SPIELER), "spieler")
+    if _sp_token:
+        _kandidat = next((x for x in nur_spieler if str(x.get("id")) == _sp_token[0]), None)
+        if _kandidat and _kandidat.get("pin") and hmac.compare_digest(pin_fingerabdruck(_kandidat["pin"]), _sp_token[1]):
+            spieler_per_cookie = _kandidat
+
+    if spieler_per_cookie:
+        logged_in_player = spieler_per_cookie
+        st.success(f"Hi {spieler_per_cookie['name']}! 👋")
+        st.button("🚪 Spieler abmelden", key="btn_spieler_abmelden", on_click=_abmelden_spieler, use_container_width=True)
+    elif nur_spieler:
         spieler_namen_liste = ["-- Bitte wählen --"] + sorted([sp["name"] for sp in nur_spieler])
         
         # Sicherer Login: Streamlit's "key" Parameter hält den Spieler in der internen Session
         gewaehlter_spieler_login = st.selectbox("Wer bist du?", spieler_namen_liste, key="player_select_login")
         eingabe_pin = st.text_input("Deine 4-stellige PIN:", type="password", key="player_pin_login")
+        spieler_merken = st.checkbox("Angemeldet bleiben (30 Tage)", key="spieler_merken",
+                                     help="Nicht auf geteilten Geräten (z. B. Familien-Tablet) verwenden.")
         
         if gewaehlter_spieler_login != "-- Bitte wählen --" and eingabe_pin:
             target_p = next((x for x in nur_spieler if x["name"] == gewaehlter_spieler_login), None)
@@ -2505,6 +2611,11 @@ with st.sidebar:
                 eintrag["fehler"], eintrag["gesperrt_bis"] = 0, None
                 logged_in_player = target_p
                 st.success(f"Hi {gewaehlter_spieler_login}! 👋")
+                if spieler_merken and ist_pin_verschluesselt(target_p.get("pin")) and not st.session_state.get("spieler_cookie_gesetzt"):
+                    schreibe_cookie(COOKIE_SPIELER, erstelle_login_token("spieler", str(target_p.get("id")), pin_fingerabdruck(target_p["pin"])), LOGIN_GUELTIG_TAGE * 86400)
+                    st.session_state["spieler_cookie_gesetzt"] = True
+                    st.session_state.pop(f"abgemeldet_{COOKIE_SPIELER}", None)
+                st.button("🚪 Spieler abmelden", key="btn_spieler_abmelden", on_click=_abmelden_spieler, use_container_width=True)
             else:
                 # Jeder neue Versuch zählt nur einmal (nicht bei jedem Neuladen der Seite erneut)
                 if st.session_state.get("letzter_pin_versuch") != versuch:
@@ -2522,7 +2633,7 @@ with st.sidebar:
 def normalisiere_datum(datum):
     """Bringt Datumsangaben (z. B. 15.11.2026 oder 2026-11-15) auf das Format JJJJ-MM-TT."""
     d = str(datum or "").strip().split(" ")[0]
-    for fmt in ("%d.%m.%Y", "%d-%m-%Y", "%Y-%m-%d"):
+    for fmt in ("%d.%m.%Y", "%d.%m.%y", "%d-%m-%Y", "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y"):
         try:
             return datetime.strptime(d, fmt).strftime("%Y-%m-%d")
         except ValueError:
@@ -2588,7 +2699,7 @@ def berechne_statistiken(spieler, erlaubte_typen=None):
     if tore_gesamt >= 5: badges.append("⚽ Tormaschine")
     if vorlagen_gesamt >= 5: badges.append("🅰️ Vorlagen-Gott")
     if (tore_gesamt + vorlagen_gesamt) >= 8: badges.append("🌟 Top-Scorer")
-    if club == "🥇 Gold-Club": badges.append("👑 Trainingskönig")
+    if club == "🥇 Gold-Club": badges.append("👑 Beteiligungs-König")
 
     winner_pics = spieler.get("winner_pics_count", 0)
 
@@ -2774,11 +2885,55 @@ if selected_tab == "📊 Übersicht":
         statistiken = [berechne_statistiken(p, gewaehlte_typen) for p in nur_spieler]
         statistiken.sort(key=lambda x: x["Beteiligung"], reverse=True)
         df = pd.DataFrame(statistiken)
+
+        # --- TEAMWEITE BETEILIGUNG (gleiche Regeln: ab erstem Training, gewählte Event-Typen) ---
+        termine = {}
+        quoten_spieler = []
+        for sp in nur_spieler:
+            sp_da, sp_gesamt = 0, 0
+            for t in ab_erstem_training(sp.get("training", [])):
+                if t.get("type", "Training") not in gewaehlte_typen:
+                    continue
+                tag = normalisiere_datum(t.get("date"))
+                if not tag:
+                    continue
+                eintrag = termine.setdefault(tag, {"anwesend": 0, "gesamt": 0})
+                eintrag["gesamt"] += 1
+                sp_gesamt += 1
+                if t.get("present"):
+                    eintrag["anwesend"] += 1
+                    sp_da += 1
+            if sp_gesamt:
+                quoten_spieler.append(sp_da / sp_gesamt * 100)
+        team_quote = round(sum(quoten_spieler) / len(quoten_spieler)) if quoten_spieler else 0
+        anwesend_gesamt = sum(v["anwesend"] for v in termine.values())
+        schnitt_anwesend = round(anwesend_gesamt / len(termine), 1) if termine else 0
+
+        k1, k2, k3 = st.columns(3)
+        k1.metric("👥 Team-Beteiligung", f"{team_quote} %", help="Durchschnitt aller Spieler über die oben gewählten Event-Typen, jeweils ab ihrem ersten Training")
+        k2.metric("📅 Termine", len(termine))
+        k3.metric("🙋 Ø Anwesende pro Termin", schnitt_anwesend)
+
+        if termine:
+            verlauf_df = pd.DataFrame([
+                {"Datum": tag, "Anwesend": v["anwesend"], "Gesamt": v["gesamt"],
+                 "Quote": round(v["anwesend"] / v["gesamt"] * 100) if v["gesamt"] else 0}
+                for tag, v in sorted(termine.items())
+            ]).tail(20)
+            fig_team = px.line(verlauf_df, x="Datum", y="Quote", markers=True, custom_data=["Anwesend", "Gesamt"],
+                               color_discrete_sequence=["#1e3a8a"])
+            fig_team.update_traces(hovertemplate="%{x}<br>%{y} %% anwesend (%{customdata[0]} von %{customdata[1]})<extra></extra>")
+            fig_team.update_layout(xaxis_title=None, yaxis_title=None, height=260, margin=dict(l=10, r=10, t=10, b=10),
+                                   plot_bgcolor="rgba(0,0,0,0)")
+            fig_team.update_yaxes(range=[0, 105], ticksuffix=" %", showgrid=True, gridcolor="rgba(200,200,200,0.15)")
+            fig_team.update_xaxes(type="category")
+            st.markdown("<p style='text-align:center;'><b>📈 Team-Beteiligung pro Termin (letzte 20)</b></p>", unsafe_allow_html=True)
+            zeige_diagramm(fig_team)
         
         # Tore, Vorlagen und Scorer werden aktuell nicht getrackt und daher nicht angezeigt
         st.dataframe(df.drop(columns=["Badges", "⚽ Tore", "🅰️ Vorlagen", "🌟 Scorer"]), column_config={
             "Nr.": st.column_config.NumberColumn("Nr.", format="%d"), "Name": st.column_config.TextColumn("Spielername"), 
-            "Positionen": st.column_config.TextColumn("Positionen"), "Beteiligung": st.column_config.ProgressColumn("Trainingsbeteiligung", min_value=0, max_value=100, format="%d%%"), 
+            "Positionen": st.column_config.TextColumn("Positionen"), "Beteiligung": st.column_config.ProgressColumn("Beteiligung", min_value=0, max_value=100, format="%d%%"), 
             "🏃‍♂️ Spiele": st.column_config.NumberColumn("🏃‍♂️ Spiele", format="%d"), "📸 Siegerfotos": st.column_config.NumberColumn("📸 Siegerfotos", format="%d"),
             "Meilenstein": st.column_config.TextColumn("Meilenstein-Status")
         }, hide_index=True, use_container_width=True)
@@ -2808,7 +2963,7 @@ if selected_tab == "📊 Übersicht":
         top_winner_count = top_winner_p.get("winner_pics_count", 0) if top_winner_p else 0
 
         h_col1, h_col2 = st.columns(2)
-        h_col1.metric("🔥 Trainings-König", top_tr["Name"], f"{top_tr['Beteiligung']}% Beteiligung")
+        h_col1.metric("🔥 Beteiligungs-König", top_tr["Name"], f"{top_tr['Beteiligung']}% Beteiligung")
         h_col2.metric("📸 Siegerfoto-King", top_winner_name, f"{top_winner_count}x auf dem Foto")
 
         st.write(""); st.divider(); st.markdown("### 📊 Team-Statistiken (Fokus-Ansicht)")
@@ -2824,7 +2979,7 @@ if selected_tab == "📊 Übersicht":
             fig_bet.update_traces(textposition="outside")
             fig_bet.update_layout(xaxis_title=None, yaxis_title=None, margin=dict(l=10, r=10, t=10, b=10), height=280, plot_bgcolor="rgba(0,0,0,0)")
             fig_bet.update_yaxes(showgrid=True, gridcolor="rgba(200,200,200,0.15)", range=[0, 110])
-            st.markdown("<p style='text-align:center;'><b>📈 Trainingsbeteiligung (Top 5)</b></p>", unsafe_allow_html=True)
+            st.markdown("<p style='text-align:center;'><b>📈 Beteiligung (Top 5)</b></p>", unsafe_allow_html=True)
             zeige_diagramm(fig_bet)
             
     else: st.info("Keine Spieler im Kader.")
@@ -3123,6 +3278,28 @@ if selected_tab == "🔍 Spieler-Profile":
         
         p = next(x for x in nur_spieler if x["name"] == selected_player_name)
         stats = berechne_statistiken(p)
+
+        # Nachvollziehbarkeit: welche Termine fließen in die Beteiligung ein?
+        with st.expander("🔎 Wie wird die Beteiligung berechnet?"):
+            alle_termine = p.get("training", [])
+            gezaehlt = ab_erstem_training(alle_termine)
+            gezaehlt_ids = {id(t) for t in gezaehlt}
+            if gezaehlt and len(gezaehlt) < len(alle_termine):
+                start = min(normalisiere_datum(t.get("date")) for t in gezaehlt if normalisiere_datum(t.get("date")))
+                st.caption(f"Gezählt wird ab der ersten Anwesenheit am {start}. Termine davor werden nicht mitgerechnet.")
+            anw_n = sum(1 for t in gezaehlt if t.get("present"))
+            st.caption(f"Gezählt: {anw_n} von {len(gezaehlt)} Terminen anwesend (alle Event-Typen).")
+            termin_df = pd.DataFrame([{
+                "Datum": normalisiere_datum(t.get("date")),
+                "Datum (Original)": str(t.get("date", "")),
+                "Typ": str(t.get("type", "")),
+                "Anwesend": "✅" if t.get("present") else "❌",
+                "Gezählt": "Ja" if id(t) in gezaehlt_ids else "Nein (vor 1. Anwesenheit)",
+            } for t in alle_termine])
+            if not termin_df.empty:
+                st.dataframe(termin_df.sort_values("Datum", ascending=False), hide_index=True, use_container_width=True)
+            else:
+                st.info("Für diesen Spieler sind keine Termine gespeichert.")
         
         # --- GAUSS/GLÄTTUNG: SCHWELLENWERTE FÜR SAISONSTART & HIGHSCORES ---
         # 1. Ausbalanciertere Profil-Vorlagen (Nebenstats bleiben in den 40er/50er Rängen)
@@ -3385,21 +3562,17 @@ if selected_tab == "🎮 Challenge & Quiz":
                 st.markdown("##### 🗓️ Aktive Wochen-Challenges festlegen")
                 if not challenge_katalog: st.warning("Katalog ist leer.")
                 else:
-                    options_dict = {}
-                    for c in challenge_katalog:
-                        status = f"⚠️ Bereits {c.get('used_count', 0)}x genutzt" if c.get("used_count", 0) > 0 else "🟢 Neu"
-                        label = f"[{c['id']}] {c['title']} ({c.get('points', 25)} EP) | {status}"
-                        options_dict[label] = c["id"]
-                    
-                    default_selected = [k for k, v in options_dict.items() if v in active_ch_ids]
-                    gewaehlte_ch_labels = st.multiselect(
+                    # Anzeige ohne Nummern und ohne Wochen-Zähler; intern wird weiter über die ID gearbeitet
+                    ch_titel = {c["id"]: f"{c['title']} ({c.get('points', 25)} EP)" for c in challenge_katalog}
+                    gewaehlte_ch_ids = st.multiselect(
                         "Wähle aktive Challenges aus deinem Katalog (leer lassen für keine):", 
-                        options=list(options_dict.keys()),
-                        default=default_selected
+                        options=list(ch_titel.keys()),
+                        default=[i for i in ch_titel if i in active_ch_ids],
+                        format_func=lambda i: ch_titel.get(i, str(i)),
                     )
                     
                     if st.button("💾 Ausgewählte Challenges für die Woche freischalten", type="primary"):
-                        neue_aktive_ids = [options_dict[lbl] for lbl in gewaehlte_ch_labels]
+                        neue_aktive_ids = list(gewaehlte_ch_ids)
                         st.session_state.data["active_challenge_ids"] = neue_aktive_ids
                         
                         for n_id in neue_aktive_ids:
@@ -3435,7 +3608,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                         c_points = int(ki_c.get('points', ki_c.get('punkte', 25)))
                         
                         st.info(f"**Aufgabe:** {c_title}\n\n• **Belohnung:** `{c_points} EP`")
-                        if st.button(f"➕ Challenge #{idx+1} dauerhaft in den Katalog übernehmen", key=f"add_gem_c_{idx}"):
+                        if st.button("➕ Challenge dauerhaft in den Katalog übernehmen", key=f"add_gem_c_{idx}"):
                             neue_id = max([c["id"] for c in challenge_katalog] + [0]) + 1
                             challenge_katalog.append({"id": neue_id, "title": c_title, "points": c_points, "used_count": 0})
                             st.session_state.data["challenge_pool"] = challenge_katalog
@@ -3464,10 +3637,9 @@ if selected_tab == "🎮 Challenge & Quiz":
                     st.write("Dein Katalog ist leer.")
                 else:
                     for c in challenge_katalog:
-                        status = f"⚠️ {c.get('used_count',0)}x genutzt" if c.get('used_count',0) > 0 else "🟢 Neu"
                         is_active = " (🟢 AKTUELL AKTIV)" if c["id"] in active_ch_ids else ""
                         
-                        with st.expander(f"✏️ [{c['id']}] {c['title']} {is_active} ({c.get('points',25)} EP)"):
+                        with st.expander(f"✏️ {c['title']} {is_active} ({c.get('points',25)} EP)"):
                             with st.form(f"edit_c_form_{c['id']}"):
                                 e_title = st.text_input("Aufgabe anpassen:", value=c['title'])
                                 e_pts = st.number_input("Punkte (EP):", min_value=5, max_value=100, value=int(c.get('points', 25)))
@@ -3533,21 +3705,17 @@ if selected_tab == "🎮 Challenge & Quiz":
                 if not master_katalog:
                     st.warning("Dein Fragenkatalog ist noch leer.")
                 else:
-                    katalog_dict = {}
-                    for q in master_katalog:
-                        status = f"⚠️ Bereits {q.get('used_count',0)}x genutzt" if q.get('used_count',0) > 0 else "🟢 Neu"
-                        lbl = f"[{q['id']}] {q['question']} | {status}"
-                        katalog_dict[lbl] = q["id"]
-                    
-                    default_selected = [k for k, v in katalog_dict.items() if v in aktive_ids]
-                    gewaehlte_fragen_labels = st.multiselect(
+                    # Anzeige ohne Nummern; intern wird weiter über die ID gearbeitet
+                    q_titel = {q["id"]: q["question"] for q in master_katalog}
+                    gewaehlte_fragen_ids = st.multiselect(
                         "Aktive Fragen aus dem Katalog für diese Woche bestimmen:", 
-                        options=list(katalog_dict.keys()),
-                        default=default_selected
+                        options=list(q_titel.keys()),
+                        default=[i for i in q_titel if i in aktive_ids],
+                        format_func=lambda i: q_titel.get(i, str(i)),
                     )
                     
                     if st.button("💾 Wochen-Fragen aktivieren", type="primary"):
-                        neue_aktive_ids = [katalog_dict[lbl] for lbl in gewaehlte_fragen_labels]
+                        neue_aktive_ids = list(gewaehlte_fragen_ids)
                         st.session_state.data["active_quiz_ids"] = neue_aktive_ids
                         
                         for n_id in neue_aktive_ids:
@@ -3578,7 +3746,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                     st.markdown("**Die KI schlägt vor:**")
                     for idx, ki_q in enumerate(st.session_state.fresh_gemini_questions):
                         st.info(f"**Frage:** {ki_q['question']}\n\n• **Optionen:** {', '.join(ki_q['options'])}\n\n• **Lösung:** {ki_q['correct']}")
-                        if st.button(f"➕ KI-Frage #{idx+1} dauerhaft in den Katalog speichern", key=f"add_gem_q_{idx}"):
+                        if st.button("➕ KI-Frage dauerhaft in den Katalog speichern", key=f"add_gem_q_{idx}"):
                             neue_id = max([q["id"] for q in master_katalog] + [0]) + 1
                             master_katalog.append({
                                 "id": neue_id,
@@ -3627,10 +3795,9 @@ if selected_tab == "🎮 Challenge & Quiz":
                     st.write("Katalog ist leer.")
                 else:
                     for q in master_katalog:
-                        status = f"⚠️ {q.get('used_count',0)}x genutzt" if q.get('used_count',0) > 0 else "🟢 Neu"
                         is_active_str = " (🟢 DIESE WOCHE AKTIV)" if q["id"] in aktive_ids else ""
                         
-                        with st.expander(f"✏️ [{q['id']}] {q['question']} {is_active_str}"):
+                        with st.expander(f"✏️ {q['question']} {is_active_str}"):
                             with st.form(f"edit_q_form_{q['id']}"):
                                 eq_q = st.text_input("Taktikfrage:", value=q.get("question", ""))
                                 
@@ -3715,45 +3882,100 @@ if selected_tab == "🎮 Challenge & Quiz":
                 st.info("🔒 Logge dich in der Sidebar als Spieler ein, um die Taktikfragen zu beantworten und Erfahrungspunkte zu sammeln.")
 
 # --- TAB 3.6: GESCHÜTZTE VIDEOANALYSE ---
+# --- VIDEO-ARCHIV: mehrere Videos pro Spieler (nur Links, keine Dateien) ---
+def video_liste(spieler):
+    """Alle Videos eines Spielers, neuestes zuerst. Ein altes Einzelvideo (video_url) zählt als erster Eintrag."""
+    videos = list(spieler.get("videos") or [])
+    if not videos and (spieler.get("video_url") or spieler.get("video_notes")):
+        videos = [{"id": 1, "datum": "", "titel": "Videoanalyse", "url": spieler.get("video_url", ""), "notizen": spieler.get("video_notes", "")}]
+    return sorted(videos, key=lambda v: (str(v.get("datum", "")), v.get("id", 0)), reverse=True)
+
+def speichere_video_liste(spieler, videos):
+    """Speichert das Archiv; video_url/video_notes zeigen weiter auf das neueste Video (Kompatibilität)."""
+    videos = sorted(videos, key=lambda v: (str(v.get("datum", "")), v.get("id", 0)), reverse=True)
+    spieler["videos"] = videos
+    spieler["video_url"] = videos[0].get("url", "") if videos else ""
+    spieler["video_notes"] = videos[0].get("notizen", "") if videos else ""
+
+def zeige_video(url):
+    if not url:
+        st.caption("Kein Video-Link hinterlegt.")
+        return
+    try:
+        st.video(url)
+    except Exception:
+        st.error("Das Video konnte nicht geladen werden. Bitte prüfe den Link.")
+
 if selected_tab == "🎥 Videoanalyse":
     st.subheader("🎥 Taktische Videoanalyse & Coaching-Notizen")
     
     if is_trainer and not logged_in_player:
-        st.markdown("#### 👨‍🍳 Trainer-Panel: Video für Spieler hinterlegen")
-        sel_v_player = st.selectbox("Wähle den Spieler aus:", sorted([sp["name"] for sp in nur_spieler]))
-        p_obj = next(x for x in nur_spieler if x["name"] == sel_v_player)
-        
-        v_url = st.text_input("Video-URL (YouTube, Vimeo oder MP4-Link):", value=p_obj.get("video_url", ""))
-        v_notes = st.text_area("Deine Coaching-Notizen für ihn:", value=p_obj.get("video_notes", ""), height=150)
-        
-        if st.button("🎥 Videoanalyse für Spieler speichern", type="primary"):
-            p_obj["video_url"] = v_url.strip()
-            p_obj["video_notes"] = v_notes.strip()
-            if speichere_daten(st.session_state.data):
-                st.success(f"Videoanalyse für {sel_v_player} erfolgreich gesichert!")
-            st.rerun()
+        st.markdown("#### 👨‍🍳 Trainer-Panel: Video-Archiv der Spieler")
+        if not nur_spieler:
+            st.info("Keine Spieler im Kader hinterlegt.")
+        else:
+            sel_v_player = st.selectbox("Wähle den Spieler aus:", sorted([sp["name"] for sp in nur_spieler]))
+            p_obj = next((x for x in nur_spieler if x["name"] == sel_v_player), None)
+            videos = video_liste(p_obj)
+
+            with st.form("neues_video_form", clear_on_submit=True):
+                st.markdown("##### ➕ Neues Video hinzufügen")
+                f1, f2 = st.columns([1, 2])
+                v_datum = f1.date_input("Datum:", value=datetime.today())
+                v_titel = f2.text_input("Titel:", placeholder="z. B. Spiel gegen VfL, 2. Halbzeit")
+                v_url = st.text_input("Video-Link (YouTube, Vimeo oder MP4-Link):")
+                v_notes = st.text_area("Deine Coaching-Notizen:", height=120)
+                if st.form_submit_button("🎥 Video zum Archiv hinzufügen", type="primary"):
+                    if not v_url.strip():
+                        st.error("Bitte gib einen Video-Link ein.")
+                    else:
+                        neue_id = max([v.get("id", 0) for v in videos] + [0]) + 1
+                        videos.append({"id": neue_id, "datum": str(v_datum), "titel": v_titel.strip() or "Videoanalyse",
+                                       "url": v_url.strip(), "notizen": v_notes.strip()})
+                        speichere_video_liste(p_obj, videos)
+                        videos = video_liste(p_obj)
+                        if speichere_daten(st.session_state.data):
+                            st.success(f"Video für {sel_v_player} gespeichert!")
+
+            st.markdown(f"##### 🗂️ Archiv von {sel_v_player} ({len(videos)} Videos)")
+            if not videos:
+                st.info("Noch keine Videos hinterlegt.")
+            for v in videos:
+                datum_txt = f"{v.get('datum')} · " if v.get("datum") else ""
+                with st.expander(f"🎬 {datum_txt}{v.get('titel', 'Videoanalyse')}"):
+                    zeige_video(v.get("url", ""))
+                    if v.get("notizen"):
+                        st.info(v["notizen"])
+                    if bestaetige_loeschen(f"del_video_{p_obj['id']}_{v.get('id')}", "🗑️ Video aus dem Archiv löschen"):
+                        rest = [x for x in videos if x.get("id") != v.get("id")]
+                        speichere_video_liste(p_obj, rest)
+                        if speichere_daten(st.session_state.data):
+                            st.toast("🗑️ Video gelöscht!")
+                        st.rerun()
                 
     elif logged_in_player:
-        st.markdown(f"#### 👋 Hi {logged_in_player['name']}, hier ist deine persönliche Analyse:")
+        st.markdown(f"#### 👋 Hi {logged_in_player['name']}, hier sind deine persönlichen Analysen:")
         
-        c_v1, c_v2 = st.columns([2, 1])
-        with c_v1:
-            VIDEO_DIR = "videos"
-            lokales_video = os.path.join(VIDEO_DIR, f"{logged_in_player['name'].lower()}.mp4")
-            if os.path.exists(lokales_video):
-                st.video(lokales_video)
-            elif logged_in_player.get("video_url"):
-                try: st.video(logged_in_player["video_url"])
-                except: st.error("Das Video konnte nicht geladen werden. Bitte prüfe den Link.")
-            else:
-                st.info("Für dich wurde aktuell noch kein neues Video hochgeladen. Schau nach dem nächsten Spiel wieder rein!")
-                
-        with c_v2:
-            st.markdown("##### 📝 Trainer-Notizen für dich:")
-            if logged_in_player.get("video_notes"):
-                st.info(logged_in_player["video_notes"])
-            else:
-                st.write("Noch keine Notizen eingetragen.")
+        # Älterer Weg: lokale MP4-Datei im Ordner "videos" (falls vorhanden)
+        lokales_video = os.path.join("videos", f"{logged_in_player['name'].lower()}.mp4")
+        if os.path.exists(lokales_video):
+            st.video(lokales_video)
+
+        meine_videos = video_liste(logged_in_player)
+        if not meine_videos and not os.path.exists(lokales_video):
+            st.info("Für dich wurde aktuell noch kein Video hinterlegt. Schau nach dem nächsten Spiel wieder rein!")
+        for i, v in enumerate(meine_videos):
+            datum_txt = f"{v.get('datum')} · " if v.get("datum") else ""
+            with st.expander(f"🎬 {datum_txt}{v.get('titel', 'Videoanalyse')}", expanded=(i == 0)):
+                c_v1, c_v2 = st.columns([2, 1])
+                with c_v1:
+                    zeige_video(v.get("url", ""))
+                with c_v2:
+                    st.markdown("##### 📝 Trainer-Notizen für dich:")
+                    if v.get("notizen"):
+                        st.info(v["notizen"])
+                    else:
+                        st.write("Keine Notizen eingetragen.")
 
 # --- TAB 4: KADER (TRAINER ONLY) ---
 if selected_tab == "🏃‍♂️ Kader" and is_trainer:
