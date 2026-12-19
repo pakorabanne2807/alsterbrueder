@@ -1614,16 +1614,78 @@ def get_gemini_json_text(prompt, api_key):
       f' {last_err}'
   )
 
+# --- KI-KONTEXT: PRINZIPIEN & ÜBUNGEN AUS DER APP ---
+PRINZIPIEN_THEMA = "🎯 Aus unseren Prinzipien"
+
+def kuerze_text(text, max_len):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= max_len else text[:max_len].rstrip() + " …"
+
+def baue_prinzipien_kontext(prinzipien):
+    """Fasst die Team-DNA als Text für die KI zusammen (nur lesen, nichts wird gespeichert)."""
+    zeilen = []
+    for p in (prinzipien or [])[:40]:
+        if not isinstance(p, dict) or not p.get("title"):
+            continue
+        pos = p.get("positions", ["Alle"])
+        pos_str = ", ".join(pos) if isinstance(pos, list) else str(pos)
+        zusatz = f" | Positionen: {pos_str}" if pos_str and pos_str != "Alle" else ""
+        zeilen.append(f"- {p.get('title')} [{p.get('category', '-')}{zusatz}]: {kuerze_text(p.get('desc', ''), 400)}")
+    return "\n".join(zeilen)
+
+def waehle_kontext_uebungen(uebungen, thema, anzahl=6):
+    """Sucht bis zu 'anzahl' Übungen aus der Sammlung, zum Thema passende zuerst."""
+    liste = [u for u in (uebungen or []) if isinstance(u, dict) and u.get("name")]
+    woerter = [w for w in str(thema).lower().replace("&", " ").split() if len(w) > 3]
+    def treffer(u):
+        text = f"{u.get('name', '')} {u.get('phase', '')} {u.get('schwerpunkt', '')} {u.get('aufbau', '')}".lower()
+        return sum(1 for w in woerter if w in text)
+    liste = liste[::-1]  # neueste zuerst
+    liste.sort(key=treffer, reverse=True)
+    return liste[:anzahl]
+
+def baue_uebungs_kontext(uebungen, thema):
+    zeilen = []
+    for u in waehle_kontext_uebungen(uebungen, thema):
+        zeilen.append(f"- {u.get('name')} [{u.get('phase', '-')}]: {kuerze_text(u.get('aufbau', ''), 300)}")
+    return "\n".join(zeilen)
+
+def baue_ki_kontext_block(prinzipien, uebungen, thema):
+    """Gemeinsamer Prompt-Baustein für Taktikquiz und Wochenchallenge."""
+    teile = []
+    p_text = baue_prinzipien_kontext(prinzipien)
+    if p_text:
+        teile.append("### UNSERE TEAM-PRINZIPIEN (VERBINDLICH):\n" + p_text + "\n"
+                     "REGELN DAZU:\n"
+                     "- Diese Prinzipien sind verbindlich. Nichts in deiner Antwort darf ihnen widersprechen.\n"
+                     "- Eine als richtig markierte Antwort muss immer zu den Prinzipien passen.\n"
+                     "- Falsche Antwortoptionen müssen eindeutig falsch sein und dürfen nicht wie ein erlaubtes Verhalten in unserem Team wirken.\n"
+                     "- Verwende die Begriffe aus den Prinzipien, damit die Spieler sie wiedererkennen.\n"
+                     "- Wenn ein Thema in den Prinzipien nicht geregelt ist, bleib allgemein und erfinde keine neuen Teamregeln.")
+    u_text = baue_uebungs_kontext(uebungen, thema)
+    if u_text:
+        teile.append("### ÜBUNGEN AUS UNSEREM TRAINING (ALS BEZUG NUTZEN):\n" + u_text + "\n"
+                     "- Nutze diese Übungen gern als Bezug, damit die Spieler Inhalte aus dem Training wiedererkennen.")
+    return "\n\n".join(teile)
+
 # --- ECHTE GEMINI KI-GENERATOREN ---
-def generiere_echte_ki_fragen(thema, api_key):
+def generiere_echte_ki_fragen(thema, api_key, prinzipien=None, uebungen=None):
     if not api_key: return None
     try:
-        prompt = (f"Erstelle exakt 2 Multiple-Choice-Taktikfragen für U13-Fußballer zum Thema '{thema}'.\n"
+        kontext = baue_ki_kontext_block(prinzipien, uebungen, thema)
+        if thema == PRINZIPIEN_THEMA and prinzipien:
+            thema_zeile = ("Erstelle exakt 2 Multiple-Choice-Taktikfragen für U13-Fußballer, die direkt unsere Team-Prinzipien abfragen "
+                           "(jede Frage zu einem anderen Prinzip, möglichst als Spielsituation).\n")
+        else:
+            thema_zeile = f"Erstelle exakt 2 Multiple-Choice-Taktikfragen für U13-Fußballer zum Thema '{thema}'.\n"
+        prompt = (thema_zeile +
+                  (kontext + "\n\n" if kontext else "") +
                   "GIB AUSSCHLIESSLICH EIN SAUBERES JSON-ARRAY ZURÜCK!\n"
                   "Nutze KEINE Platzhalter. Generiere 2 echte, sofort spielbare Fragen.\n"
+                  "Im Feld \"prinzip\" nennst du den Titel des Prinzips, auf das sich die Frage stützt (oder \"-\", wenn keins passt).\n"
                   "Beispiel-Format:\n"
                   "[\n"
-                  "  {\"question\": \"Was ist die wichtigste Regel beim Gegenpressing?\", \"options\": [\"A) Sofort nachsetzen\", \"B) Zurückziehen\", \"C) Abwarten\"], \"correct\": \"A) Sofort nachsetzen\", \"points\": 10}\n"
+                  "  {\"question\": \"Was ist die wichtigste Regel beim Gegenpressing?\", \"options\": [\"A) Sofort nachsetzen\", \"B) Zurückziehen\", \"C) Abwarten\"], \"correct\": \"A) Sofort nachsetzen\", \"points\": 10, \"prinzip\": \"Titel des Prinzips\"}\n"
                   "]")
         raw_text = get_gemini_json_text(prompt, api_key)
         
@@ -1656,15 +1718,19 @@ def generiere_echte_ki_fragen(thema, api_key):
         st.error(f"KI-Fehler (Quiz): Bitte drücke den Button noch einmal. (Details: {e})")
         return None
 
-def generiere_echte_ki_challenges(thema, api_key):
+def generiere_echte_ki_challenges(thema, api_key, prinzipien=None, uebungen=None):
     if not api_key: return None
     try:
+        kontext = baue_ki_kontext_block(prinzipien, uebungen, thema)
         prompt = (f"Erstelle exakt 2 Wochen-Challenges für U13-Fußballer zum Thema '{thema}'.\n"
+                  "Die Challenges machen die Spieler allein oder zu zweit zu Hause bzw. außerhalb des Trainings.\n" +
+                  (kontext + "\n\n" if kontext else "") +
                   "GIB AUSSCHLIESSLICH EIN SAUBERES JSON-ARRAY ZURÜCK!\n"
                   "Nutze KEINE Platzhalter. Generiere 2 echte, sofort spielbare Challenges.\n"
+                  "Im Feld \"bezug\" nennst du kurz, an welches Prinzip oder welche Übung die Challenge anknüpft (oder \"-\").\n"
                   "Beispiel-Format:\n"
                   "[\n"
-                  "  {\"title\": \"100x Jonglieren ohne Bodenkontakt\", \"points\": 25}\n"
+                  "  {\"title\": \"100x Jonglieren ohne Bodenkontakt\", \"points\": 25, \"bezug\": \"-\"}\n"
                   "]")
         raw_text = get_gemini_json_text(prompt, api_key)
         
@@ -3652,10 +3718,14 @@ if selected_tab == "🎮 Challenge & Quiz":
                 else:
                     st.warning("⚠️ Kein Gemini API Key hinterlegt.")
                     
-                ch_thema = st.selectbox("Kategorie für die KI:", ["Technik & Ballgefühl", "Kondition & Schnelligkeit", "Teamgeist & Ernährung", "Torschuss & Abschluss"])
+                ch_thema = st.selectbox("Kategorie für die KI:", ["Technik & Ballgefühl", "Kondition & Schnelligkeit", "Teamgeist & Ernährung", "Torschuss & Abschluss", "Passend zu unseren Prinzipien & Übungen"])
+                st.caption("Die KI berücksichtigt automatisch eure Team-Prinzipien und passende Übungen aus der Sammlung.")
                 
                 if st.button("✨ Live Gemini-KI nach 2 frischen Challenges fragen"):
-                    gem_res = generiere_echte_ki_challenges(ch_thema, gemini_key)
+                    gem_res = generiere_echte_ki_challenges(
+                        ch_thema, gemini_key,
+                        prinzipien=st.session_state.data.get("principles", []),
+                        uebungen=st.session_state.data.get("exercises", []))
                     if gem_res:
                         st.session_state.fresh_gemini_challenges = gem_res
                         st.toast("Echte KI-Challenges empfangen!")
@@ -3668,7 +3738,9 @@ if selected_tab == "🎮 Challenge & Quiz":
                         c_title = ki_c.get('title', ki_c.get('aufgabe', ki_c.get('name', 'Taktik-Challenge')))
                         c_points = int(ki_c.get('points', ki_c.get('punkte', 25)))
                         
-                        st.info(f"**Aufgabe:** {c_title}\n\n• **Belohnung:** `{c_points} EP`")
+                        c_bezug = str(ki_c.get('bezug', '') or '').strip()
+                        bezug_zeile = f"\n\n• **Bezug:** {c_bezug}" if c_bezug and c_bezug != "-" else ""
+                        st.info(f"**Aufgabe:** {c_title}\n\n• **Belohnung:** `{c_points} EP`{bezug_zeile}")
                         if st.button("➕ Challenge dauerhaft in den Katalog übernehmen", key=f"add_gem_c_{idx}"):
                             neue_id = max([c["id"] for c in challenge_katalog] + [0]) + 1
                             challenge_katalog.append({"id": neue_id, "title": c_title, "points": c_points, "used_count": 0})
@@ -3794,10 +3866,14 @@ if selected_tab == "🎮 Challenge & Quiz":
                 else:
                     st.warning("⚠️ Kein Gemini API Key hinterlegt.")
                     
-                fokus_thema = st.selectbox("Taktischer Schwerpunkt:", ["Umschaltspiel & Gegenpressing", "Spielaufbau & Raumaufteilung", "Defensivverhalten & Zweikampf", "Flügelspiel & Flanken", "Chancenauswertung"])
+                fokus_thema = st.selectbox("Taktischer Schwerpunkt:", [PRINZIPIEN_THEMA, "Umschaltspiel & Gegenpressing", "Spielaufbau & Raumaufteilung", "Defensivverhalten & Zweikampf", "Flügelspiel & Flanken", "Chancenauswertung"])
+                st.caption("Die KI berücksichtigt automatisch eure Team-Prinzipien und passende Übungen aus der Sammlung.")
                 
                 if st.button("✨ Live Gemini-KI nach 2 neuen Taktikfragen fragen"):
-                    gem_q_res = generiere_echte_ki_fragen(fokus_thema, gemini_key)
+                    gem_q_res = generiere_echte_ki_fragen(
+                        fokus_thema, gemini_key,
+                        prinzipien=st.session_state.data.get("principles", []),
+                        uebungen=st.session_state.data.get("exercises", []))
                     if gem_q_res:
                         st.session_state.fresh_gemini_questions = gem_q_res
                         st.toast("Echte KI-Taktikfragen empfangen!")
@@ -3806,7 +3882,9 @@ if selected_tab == "🎮 Challenge & Quiz":
                     st.markdown("---")
                     st.markdown("**Die KI schlägt vor:**")
                     for idx, ki_q in enumerate(st.session_state.fresh_gemini_questions):
-                        st.info(f"**Frage:** {ki_q['question']}\n\n• **Optionen:** {', '.join(ki_q['options'])}\n\n• **Lösung:** {ki_q['correct']}")
+                        q_prinzip = str(ki_q.get('prinzip', '') or '').strip()
+                        prinzip_zeile = f"\n\n• **Prinzip-Bezug:** {q_prinzip}" if q_prinzip and q_prinzip != "-" else ""
+                        st.info(f"**Frage:** {ki_q['question']}\n\n• **Optionen:** {', '.join(ki_q['options'])}\n\n• **Lösung:** {ki_q['correct']}{prinzip_zeile}")
                         if st.button("➕ KI-Frage dauerhaft in den Katalog speichern", key=f"add_gem_q_{idx}"):
                             neue_id = max([q["id"] for q in master_katalog] + [0]) + 1
                             master_katalog.append({
