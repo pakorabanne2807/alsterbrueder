@@ -2435,16 +2435,74 @@ def pruefe_login_token(token, rolle):
 def pin_fingerabdruck(pin):
     return hashlib.sha256(str(pin or "").encode("utf-8")).hexdigest()[:16]
 
+# Streamlit Community Cloud filtert eigene Cookies heraus, bevor sie beim Server ankommen.
+# Deshalb liest ein kleines unsichtbares Skript die Cookies direkt im Browser und
+# schickt sie an die App zurück. Lokal funktioniert zusätzlich der direkte Weg.
+_COOKIE_LESER_JS = """
+export default function(component) {
+    const { data, setStateValue } = component;
+    const namen = (data && data.namen) || [];
+    const bekannt = (data && data.bekannt) || {};
+    const werte = {};
+    document.cookie.split(";").forEach(function (teil) {
+        const pos = teil.indexOf("=");
+        if (pos < 0) { return; }
+        const name = teil.slice(0, pos).trim();
+        if (namen.indexOf(name) >= 0) {
+            try { werte[name] = decodeURIComponent(teil.slice(pos + 1).trim()); }
+            catch (e) { werte[name] = teil.slice(pos + 1).trim(); }
+        }
+    });
+    if (JSON.stringify(werte) !== JSON.stringify(bekannt)) {
+        setStateValue("werte", werte);
+    }
+}
+"""
+_cookie_leser = None
+try:
+    _cookie_leser = st.components.v2.component("fca_cookie_leser", js=_COOKIE_LESER_JS)
+except Exception:
+    _cookie_leser = None
+
+def browser_cookies_einlesen():
+    """Liest die Login-Cookies im Browser aus (einmal pro Seitenaufruf, unsichtbar)."""
+    if _cookie_leser is None:
+        return
+    bekannt = st.session_state.get("_browser_cookies") or {}
+    try:
+        ergebnis = _cookie_leser(
+            key="fca_cookie_leser",
+            data={"namen": [COOKIE_TRAINER, COOKIE_SPIELER], "bekannt": bekannt},
+            default={"werte": {}},
+            on_werte_change=lambda: None,
+            height=0,
+        )
+        werte = ergebnis.get("werte") if hasattr(ergebnis, "get") else getattr(ergebnis, "werte", None)
+        if isinstance(werte, dict):
+            st.session_state["_browser_cookies"] = {str(k): str(v) for k, v in werte.items()}
+    except Exception:
+        pass
+
 def lies_cookie(name):
     if st.session_state.get(f"abgemeldet_{name}"):
         return ""
+    # 1. Gerade in dieser Sitzung gesetztes Cookie
+    selbst_gesetzt = st.session_state.get("_cookie_selbst_gesetzt", {})
+    if name in selbst_gesetzt:
+        return selbst_gesetzt[name]
+    # 2. Direkt vom Server gelesen (klappt lokal)
     try:
-        return st.context.cookies.get(name, "") or ""
+        wert = st.context.cookies.get(name, "") or ""
     except Exception:
-        return ""
+        wert = ""
+    if wert:
+        return wert
+    # 3. Im Browser ausgelesen (klappt auch auf Streamlit Community Cloud)
+    return (st.session_state.get("_browser_cookies") or {}).get(name, "") or ""
 
 def schreibe_cookie(name, wert, max_alter_sekunden):
     """Setzt oder löscht ein Cookie im Browser (unsichtbar, per kleinem Skript)."""
+    st.session_state.setdefault("_cookie_selbst_gesetzt", {})[name] = wert if max_alter_sekunden > 0 else ""
     zeige_html(f"""<script>
     (function() {{
         var ziel = document;
@@ -2473,6 +2531,9 @@ with st.sidebar:
     st.markdown("### 🔐 Trainer-Bereich")
     # Kein Ersatz-Passwort im Code: Fehlt TRAINER_PASSWORD in den Secrets, ist der Trainer-Modus gesperrt
     richtiges_passwort = get_secret_value("TRAINER_PASSWORD", "")
+
+    # Gespeicherte Anmeldungen aus dem Browser holen
+    browser_cookies_einlesen()
 
     # Cookie-Aufräumen nach dem Abmelden
     if st.session_state.pop(f"cookie_loeschen_{COOKIE_TRAINER}", False):
