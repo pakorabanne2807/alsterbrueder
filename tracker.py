@@ -1659,7 +1659,7 @@ def baue_ki_kontext_block(prinzipien, uebungen, thema):
                      "REGELN DAZU:\n"
                      "- Diese Prinzipien sind verbindlich. Nichts in deiner Antwort darf ihnen widersprechen.\n"
                      "- Eine als richtig markierte Antwort muss immer zu den Prinzipien passen.\n"
-                     "- Falsche Antwortoptionen müssen eindeutig falsch sein und dürfen nicht wie ein erlaubtes Verhalten in unserem Team wirken.\n"
+                     "- Falsche Antwortoptionen dürfen nie wie ein erlaubtes Verhalten in unserem Team wirken: Jede falsche Option muss einem Prinzip widersprechen oder in der Situation klar schlechter sein.\n"
                      "- Verwende die Begriffe aus den Prinzipien, damit die Spieler sie wiedererkennen.\n"
                      "- Wenn ein Thema in den Prinzipien nicht geregelt ist, bleib allgemein und erfinde keine neuen Teamregeln.")
     u_text = baue_uebungs_kontext(uebungen, thema)
@@ -1682,10 +1682,16 @@ def generiere_echte_ki_fragen(thema, api_key, prinzipien=None, uebungen=None):
                   (kontext + "\n\n" if kontext else "") +
                   "GIB AUSSCHLIESSLICH EIN SAUBERES JSON-ARRAY ZURÜCK!\n"
                   "Nutze KEINE Platzhalter. Generiere 2 echte, sofort spielbare Fragen.\n"
+                  "SO BAUST DU DIE FALSCHEN ANTWORTEN (DISTRAKTOREN):\n"
+                  "- Sie müssen plausibel klingen: typische Denkfehler oder Gewohnheiten, die U13-Spieler im Spiel wirklich zeigen.\n"
+                  "- Keine Quatsch- oder Witzantworten und nichts, was man ohne Nachdenken ausschließen kann (z. B. 'Stehen bleiben', 'Abwarten').\n"
+                  "- Alle Optionen sind ungefähr gleich lang und gleich konkret formuliert. Die richtige Antwort darf nicht durch Länge oder Detail auffallen.\n"
+                  "- Gute Distraktoren sind halb richtig: richtige Idee, aber falscher Zeitpunkt, falscher Raum oder falsche Reihenfolge.\n"
+                  "- Verteile die richtige Antwort zufällig auf A), B) oder C).\n"
                   "Im Feld \"prinzip\" nennst du den Titel des Prinzips, auf das sich die Frage stützt (oder \"-\", wenn keins passt).\n"
                   "Beispiel-Format:\n"
                   "[\n"
-                  "  {\"question\": \"Was ist die wichtigste Regel beim Gegenpressing?\", \"options\": [\"A) Sofort nachsetzen\", \"B) Zurückziehen\", \"C) Abwarten\"], \"correct\": \"A) Sofort nachsetzen\", \"points\": 10, \"prinzip\": \"Titel des Prinzips\"}\n"
+                  "  {\"question\": \"Wir verlieren den Ball am gegnerischen Strafraum. Was machst du als nächster Spieler?\", \"options\": [\"A) Erst in meine Position zurücklaufen und dann verteidigen\", \"B) Sofort den Ballführer attackieren und den Passweg zuschieben\", \"C) Den nächsten Gegenspieler eng decken und auf den Fehlpass warten\"], \"correct\": \"B) Sofort den Ballführer attackieren und den Passweg zuschieben\", \"points\": 10, \"prinzip\": \"Titel des Prinzips\"}\n"
                   "]")
         raw_text = get_gemini_json_text(prompt, api_key)
         
