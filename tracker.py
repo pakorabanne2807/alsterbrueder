@@ -1594,12 +1594,25 @@ def get_gemini_json_text(prompt, api_key):
         res_data = response.json()
         if 'candidates' in res_data and res_data['candidates']:
           cand = res_data['candidates'][0]
-          if cand.get('finishReason') == 'SAFETY':
+          grund = cand.get('finishReason', '')
+          if grund == 'SAFETY':
             last_err = f'{model_name}: Wegen Sicherheitsfilter blockiert'
             continue
+          # Alle Textteile einsammeln (Denk-Teile der KI auslassen)
           parts = cand.get('content', {}).get('parts', [])
-          if parts:
-            return parts[0]['text']
+          text = ''.join(
+              p.get('text', '') for p in parts
+              if isinstance(p, dict) and not p.get('thought')
+          )
+          if text.strip():
+            return text
+          # Leere Antwort: nicht aufgeben, sondern nächstes Modell versuchen
+          last_err = f'{model_name}: Leere Antwort ({grund or "ohne Grund"})'
+          continue
+        else:
+          blockiert = res_data.get('promptFeedback', {}).get('blockReason', '')
+          last_err = f'{model_name}: Keine Antwort erhalten ({blockiert or "ohne Grund"})'
+          continue
       elif response.status_code == 429:
         last_err = f'{model_name}: Gratis-Limit erreicht (429)'
         continue
