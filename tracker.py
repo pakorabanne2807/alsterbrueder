@@ -35,6 +35,21 @@ def zeige_html(html_code, height, auto_hoehe=False):
         import streamlit.components.v1 as components
         components.html(html_code, height=height, scrolling=True)
 
+# --- FUSSBALL.DE (Liga-Tabelle-Seite) ---
+FUSSBALL_DE_MANNSCHAFT_URL = "https://www.fussball.de/mannschaft/alsterbrueder-1d-jun-a1-alsterbrueder-hamburg/-/saison/2627/team-id/01DNB4OGRK000000VV0AG811VUHA37O7#!/"
+# Hier den Code aus dem fussball.de-Widget-Center einfügen (zwischen die drei Anführungszeichen).
+# Leer gelassene Einträge werden nicht angezeigt.
+FUSSBALL_DE_WIDGETS = {
+    "📊 Tabelle": """
+<div class="fussballde_widget" data-id="464a94e7-53b6-450b-b0b0-c7ddb1a0cc68" data-type="table" style="width: 100%"></div>
+<script type="text/javascript" src="https://www.fussball.de/widgets.js"></script>
+""",
+    "📅 Spiele der Mannschaft": """
+<div class="fussballde_widget" data-id="5ef2a6f4-47a7-461e-8051-bec83af04d16" data-type="team-matches" style="width: 100%"></div>
+<script type="text/javascript" src="https://www.fussball.de/widgets.js"></script>
+""",
+}
+
 # --- DIAGRAMME OHNE ZOOM (auf dem Handy kein versehentliches Reinzoomen) ---
 def zeige_diagramm(fig):
     fig.update_layout(dragmode=False)
@@ -5158,3 +5173,18 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
 if selected_tab == "🏆 Liga-Tabelle":
     st.subheader("🏆 Liga-Zentrale (U13 Bezirksliga 04)")
     st.link_button("🌐 Offizielle fussball.de Tabelle öffnen", "https://www.fussball.de/spieltagsuebersicht/u13-bzl-04-herbst-bezirksebene-hamburg-d-junioren-bezirksliga-d-junioren-saison2627-hamburg/-/staffel/031G9LF3S4000005VS5489BTVVG7L386-G#!/", type="primary")
+    st.link_button("👕 Unsere Mannschaftsseite auf fussball.de", FUSSBALL_DE_MANNSCHAFT_URL)
+
+    # Offizielle fussball.de-Widgets (Tabelle, Spiele). Der Code kommt aus dem
+    # Widget-Center auf fussball.de und wird oben in FUSSBALL_DE_WIDGETS eingetragen.
+    _widgets_vorhanden = False
+    for _titel, _widget_code in FUSSBALL_DE_WIDGETS.items():
+        if _widget_code.strip():
+            _widgets_vorhanden = True
+            st.markdown(f"#### {_titel}")
+            zeige_html(
+                '<div style="font-family:sans-serif;">' + _widget_code + "</div>",
+                height=650,
+            )
+    if not _widgets_vorhanden:
+        st.info("Tabelle und Spielplan von fussball.de erscheinen hier, sobald die Widget-Codes eingetragen sind.")
