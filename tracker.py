@@ -10,7 +10,7 @@ import os
 import random
 import re
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -2269,6 +2269,7 @@ def lade_daten():
     if "exercises" not in data: data["exercises"] = []
     if "principles" not in data: data["principles"] = []
     if "standards" not in data: data["standards"] = []
+    if "termine" not in data or not isinstance(data["termine"], list): data["termine"] = []
 
     for pr in data.get("principles", []):
         if "positions" not in pr or not isinstance(pr["positions"], list):
@@ -2354,6 +2355,154 @@ def _cloud_sync_worker(payload_str, url):
     except Exception as e:
         print(f"Hintergrund-Speicherfehler Cloud: {e}")
 
+# --- TERMINE & ZU-/ABSAGEN (Hilfsfunktionen) ---
+# Neuer Datenbereich data["termine"] (von Pascal am 23.12.2026 freigegeben). Bestehende Daten bleiben unverändert.
+# Standard: Jeder nominierte Spieler ist dabei, bis er aktiv absagt.
+# Aufbau eines Termins:
+#   id, art ("Training"/"Spiel"), datum (JJJJ-MM-TT), beginn, ende, treffen (HH:MM), ort, notiz,
+#   gegner, heim (True/False), spielart, serie_id, ausgefallen (True/False),
+#   nicht_nominiert [Spieler-IDs], unentschuldigt [Spieler-IDs],
+#   antworten {Spieler-ID: {"status": "ab"/"zu", "grund": "", "zeit": "JJJJ-MM-TTTHH:MM:SS"}},
+#   anwesenheit_uebernommen (True/False)
+WOCHENTAGE_KURZ = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+WOCHENTAGE_LANG = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+def neue_termin_id():
+    return os.urandom(5).hex()
+
+def termin_datum(termin):
+    try:
+        return datetime.strptime(termin.get("datum", ""), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+def termin_titel(termin):
+    if termin.get("art") == "Spiel":
+        gegner = termin.get("gegner") or "Gegner offen"
+        ort_art = "Heim" if termin.get("heim", True) else "Auswärts"
+        return f"⚽ {termin.get('spielart', 'Spiel')} gegen {gegner} ({ort_art})"
+    return "🏃‍♂️ Training"
+
+def termin_kurztext(termin):
+    d = termin_datum(termin)
+    tag = f"{WOCHENTAGE_KURZ[d.weekday()]} {d.strftime('%d.%m.%Y')}" if d else termin.get("datum", "")
+    zeit = termin.get("beginn", "")
+    return f"{tag} {zeit} · {termin_titel(termin)}".strip()
+
+def spieler_status(termin, spieler_id):
+    """'nicht_nominiert', 'unentschuldigt', 'ab' oder 'zu' (Standard: dabei)."""
+    sid = str(spieler_id)
+    if sid in termin.get("nicht_nominiert", []):
+        return "nicht_nominiert"
+    if sid in termin.get("unentschuldigt", []):
+        return "unentschuldigt"
+    if termin.get("antworten", {}).get(sid, {}).get("status") == "ab":
+        return "ab"
+    return "zu"
+
+def setze_antwort(termin, spieler_id, status, grund=""):
+    termin.setdefault("antworten", {})[str(spieler_id)] = {
+        "status": status,
+        "grund": grund.strip() if status == "ab" else "",
+        "zeit": datetime.now().isoformat(timespec="seconds"),
+    }
+
+def fuehre_termin_antworten_zusammen(data):
+    """Übernimmt neuere Zu-/Absagen aus dem zuletzt gespeicherten Stand.
+    So überschreibt niemand (z. B. der Trainer mit einem älteren Stand) die Antwort eines anderen."""
+    try:
+        _c = sqlite3.connect(DB_FILE)
+        _row = _c.execute('SELECT data FROM store WHERE id="main"').fetchone()
+        _c.close()
+        if not _row:
+            return
+        gespeichert = json.loads(_row[0])
+    except Exception:
+        return
+    gespeicherte_termine = {t.get("id"): t for t in gespeichert.get("termine", []) if isinstance(t, dict)}
+    for termin in data.get("termine", []):
+        alt = gespeicherte_termine.get(termin.get("id"))
+        if not alt:
+            continue
+        antworten = termin.setdefault("antworten", {})
+        for sid, eintrag in alt.get("antworten", {}).items():
+            if not isinstance(eintrag, dict):
+                continue
+            eigener = antworten.get(sid)
+            if not eigener or str(eintrag.get("zeit", "")) > str(eigener.get("zeit", "")):
+                antworten[sid] = eintrag
+
+def ics_text(wert):
+    return str(wert or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+def ics_falten(zeile):
+    """Kalenderzeilen dürfen höchstens 75 Bytes lang sein."""
+    roh = zeile.encode("utf-8")
+    if len(roh) <= 75:
+        return zeile
+    teile, aktuell = [], ""
+    for zeichen in zeile:
+        grenze = 75 if not teile else 74
+        if len((aktuell + zeichen).encode("utf-8")) > grenze:
+            teile.append(aktuell)
+            aktuell = zeichen
+        else:
+            aktuell += zeichen
+    teile.append(aktuell)
+    return "\r\n ".join(teile)
+
+def erstelle_ics(termine, kalender_name="FC Alsterbrüder U13"):
+    zeilen = [
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//FC Alsterbrueder//Termine//DE",
+        "CALSCALE:GREGORIAN", "METHOD:PUBLISH", f"X-WR-CALNAME:{ics_text(kalender_name)}",
+        "X-WR-TIMEZONE:Europe/Berlin",
+        "BEGIN:VTIMEZONE", "TZID:Europe/Berlin",
+        "BEGIN:DAYLIGHT", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200", "TZNAME:CEST",
+        "DTSTART:19700329T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU", "END:DAYLIGHT",
+        "BEGIN:STANDARD", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0100", "TZNAME:CET",
+        "DTSTART:19701025T030000", "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU", "END:STANDARD",
+        "END:VTIMEZONE",
+    ]
+    stempel = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    for t in termine:
+        d = termin_datum(t)
+        if not d:
+            continue
+        try:
+            start = datetime.combine(d, datetime.strptime(t.get("beginn") or "00:00", "%H:%M").time())
+        except ValueError:
+            start = datetime.combine(d, datetime.min.time())
+        try:
+            ende = datetime.combine(d, datetime.strptime(t.get("ende") or "", "%H:%M").time())
+            if ende <= start:
+                ende = start + timedelta(minutes=90)
+        except ValueError:
+            ende = start + timedelta(minutes=90)
+        titel = termin_titel(t).split(" ", 1)[1] if " " in termin_titel(t) else termin_titel(t)
+        if t.get("ausgefallen"):
+            titel = "ABGESAGT: " + titel
+        beschreibung = []
+        if t.get("treffen"):
+            beschreibung.append(f"Treffen: {t['treffen']} Uhr")
+        if t.get("notiz"):
+            beschreibung.append(t["notiz"])
+        zeilen += [
+            "BEGIN:VEVENT",
+            f"UID:{t.get('id')}@fc-alsterbrueder",
+            f"DTSTAMP:{stempel}",
+            f"DTSTART;TZID=Europe/Berlin:{start.strftime('%Y%m%dT%H%M%S')}",
+            f"DTEND;TZID=Europe/Berlin:{ende.strftime('%Y%m%dT%H%M%S')}",
+            f"SUMMARY:{ics_text('FCA ' + titel)}",
+        ]
+        if t.get("ort"):
+            zeilen.append(f"LOCATION:{ics_text(t['ort'])}")
+        if beschreibung:
+            zeilen.append(f"DESCRIPTION:{ics_text(chr(10).join(beschreibung))}")
+        zeilen.append("STATUS:CANCELLED" if t.get("ausgefallen") else "STATUS:CONFIRMED")
+        zeilen.append("END:VEVENT")
+    zeilen.append("END:VCALENDAR")
+    return "\r\n".join(ics_falten(z) for z in zeilen) + "\r\n"
+
 # --- PFEILSCHNELLE SPEICHERFUNKTION ---
 def speichere_daten(data):
     # Schutz: niemals eine leere Spielerliste über vorhandene Daten schreiben
@@ -2367,6 +2516,9 @@ def speichere_daten(data):
                 return False
         except Exception:
             pass
+
+    # Neuere Zu-/Absagen anderer Nutzer nicht überschreiben
+    fuehre_termin_antworten_zusammen(data)
 
     lade_daten.clear()
     berechne_statistiken.clear()
@@ -2990,14 +3142,14 @@ if eltern_passwort and not is_trainer and not logged_in_player:
         st.stop()
 
 # --- UI: NAVIGATION REORGANISIEREN ---
-available_tabs = ["📊 Übersicht", "📜 Team-DNA", "📐 Standards", "🔍 Spieler-Profile", "📖 Spielübersicht", "🎮 Challenge & Quiz"]
+available_tabs = ["📊 Übersicht", "📅 Termine", "📜 Team-DNA", "📐 Standards", "🔍 Spieler-Profile", "📖 Spielübersicht", "🎮 Challenge & Quiz"]
 
 if logged_in_player or is_trainer: available_tabs += ["🎥 Videoanalyse"]
 if is_trainer: available_tabs += ["🏃‍♂️ Kader", "⚽ Spiel loggen", "🤖 KI Twin-Teams", "📥 Import (SpielerPlus)", "📋 Trainingsplaner"]
 available_tabs += ["🏆 Liga-Tabelle"]
 
 tab_slugs = {
-    "📊 Übersicht": "uebersicht", "📜 Team-DNA": "dna", "📐 Standards": "standards", "🔍 Spieler-Profile": "profile", 
+    "📊 Übersicht": "uebersicht", "📅 Termine": "termine", "📜 Team-DNA": "dna", "📐 Standards": "standards", "🔍 Spieler-Profile": "profile", 
     "📖 Spielübersicht": "spieluebersicht", "🎮 Challenge & Quiz": "challenge", "🎥 Videoanalyse": "video", 
     "🏃‍♂️ Kader": "kader", "⚽ Spiel loggen": "spiel-loggen", "🤖 KI Twin-Teams": "ki-teams", 
     "📥 Import (SpielerPlus)": "import", "📋 Trainingsplaner": "planer", "🏆 Liga-Tabelle": "liga"
@@ -5169,6 +5321,333 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                         st.rerun()
                         # GANZ UNTEN IN DER ÜBUNGSSAMMLUNG RENDERER AUFRUFEN:
         render_ki_anpassen_bereich(gemini_key)
+# --- TAB: TERMINE & ZU-/ABSAGEN ---
+if selected_tab == "📅 Termine":
+    st.subheader("📅 Termine & Zu-/Absagen")
+    # Neueste Antworten anderer (z. B. Eltern) holen, bevor etwas angezeigt wird
+    fuehre_termin_antworten_zusammen(st.session_state.data)
+    alle_termine = sorted(st.session_state.data.setdefault("termine", []), key=lambda t: (t.get("datum", ""), t.get("beginn", "")))
+    heute = datetime.now().date()
+    spieler_nach_id = {str(p["id"]): p for p in nur_spieler}
+
+    def zaehle_rueckmeldungen(termin):
+        zahlen = {"zu": 0, "ab": 0, "unentschuldigt": 0, "nicht_nominiert": 0}
+        for sid in spieler_nach_id:
+            zahlen[spieler_status(termin, sid)] += 1
+        return zahlen
+
+    if is_trainer:
+        trm_tab_liste, trm_tab_neu, trm_tab_rueck, trm_tab_verwalten = st.tabs(
+            ["📅 Kommende Termine", "➕ Termin anlegen", "📋 Rückmeldungen & Nachbereitung", "✏️ Termine bearbeiten"])
+    else:
+        trm_tab_liste = st.container()
+
+    # ---------- KOMMENDE TERMINE (für alle) ----------
+    with trm_tab_liste:
+        if not logged_in_player and not is_trainer:
+            st.info("Zum Absagen links mit Spielername und PIN anmelden. Ohne Absage gilt: Du bist dabei.")
+        elif logged_in_player and not is_trainer:
+            st.caption("Du bist automatisch bei allen Terminen dabei. Wenn du nicht kannst, sag bitte hier ab.")
+
+        alle_anzeigen = st.toggle("Alle kommenden Termine zeigen (sonst nur die nächsten 4 Wochen)", key="trm_alle_anzeigen")
+        grenze = heute + timedelta(days=28)
+        kommende = [t for t in alle_termine if termin_datum(t) and termin_datum(t) >= heute and (alle_anzeigen or termin_datum(t) <= grenze)]
+
+        if not kommende:
+            st.info("Keine kommenden Termine eingetragen." + (" Lege im Reiter „➕ Termin anlegen“ einen Termin oder eine Serie an." if is_trainer else ""))
+
+        for t in kommende:
+            with st.container(border=True):
+                kopf = f"**{termin_kurztext(t)}**"
+                if t.get("ausgefallen"):
+                    kopf = f"~~{termin_kurztext(t)}~~ · **❌ Fällt aus**"
+                st.markdown(kopf)
+                details = []
+                if t.get("treffen"): details.append(f"Treffen {t['treffen']} Uhr")
+                if t.get("beginn") and t.get("ende"): details.append(f"{t['beginn']}–{t['ende']} Uhr")
+                if t.get("ort"): details.append(f"📍 {t['ort']}")
+                if details: st.caption(" · ".join(details))
+                if t.get("notiz"): st.caption(f"📝 {t['notiz']}")
+
+                if not t.get("ausgefallen"):
+                    z = zaehle_rueckmeldungen(t)
+                    st.caption(f"✅ {z['zu']} dabei · ❌ {z['ab']} abgesagt" + (f" · {z['nicht_nominiert']} nicht nominiert" if is_trainer and z["nicht_nominiert"] else ""))
+
+                    if logged_in_player and not is_trainer:
+                        sid = str(logged_in_player["id"])
+                        status = spieler_status(t, sid)
+                        if status == "nicht_nominiert":
+                            st.write("➖ Für diesen Termin bist du nicht eingeplant.")
+                        elif status == "ab":
+                            grund = t.get("antworten", {}).get(sid, {}).get("grund", "")
+                            st.write("❌ Du hast abgesagt" + (f" ({grund})" if grund else "") + ".")
+                            if st.button("✅ Doch dabei", key=f"trm_zu_{t['id']}"):
+                                fuehre_termin_antworten_zusammen(st.session_state.data)
+                                setze_antwort(t, sid, "zu")
+                                if speichere_daten(st.session_state.data):
+                                    st.toast("✅ Zusage gespeichert")
+                                st.rerun()
+                        else:
+                            st.write("✅ Du bist dabei.")
+                            c_grund, c_btn = st.columns([3, 1])
+                            grund = c_grund.text_input("Grund (optional)", key=f"trm_grund_{t['id']}", placeholder="z. B. krank, Familienfeier", label_visibility="collapsed")
+                            if c_btn.button("❌ Absagen", key=f"trm_ab_{t['id']}", use_container_width=True):
+                                fuehre_termin_antworten_zusammen(st.session_state.data)
+                                setze_antwort(t, sid, "ab", grund)
+                                if speichere_daten(st.session_state.data):
+                                    st.toast("❌ Absage gespeichert")
+                                st.rerun()
+
+        # Kalenderexport (.ics) – Spieler bekommen nur die Termine, für die sie eingeplant sind
+        st.divider()
+        st.markdown("#### 📲 Termine in den Handykalender übernehmen")
+        export_termine = [t for t in alle_termine if termin_datum(t) and termin_datum(t) >= heute - timedelta(days=7)]
+        if logged_in_player and not is_trainer:
+            export_termine = [t for t in export_termine if spieler_status(t, logged_in_player["id"]) != "nicht_nominiert"]
+        if export_termine:
+            st.download_button(
+                "📥 Kalenderdatei herunterladen (.ics)",
+                data=erstelle_ics(export_termine).encode("utf-8"),
+                file_name="fc_alsterbrueder_termine.ics",
+                mime="text/calendar",
+                key="trm_ics_download",
+            )
+            st.caption("Datei öffnen, dann übernimmt das Handy (iPhone, Android, Outlook, Google Kalender) alle Termine. "
+                       "Bei geänderten Terminen die Datei einfach neu herunterladen und öffnen: Bestehende Einträge werden aktualisiert.")
+        else:
+            st.caption("Sobald Termine eingetragen sind, kannst du sie hier als Kalenderdatei herunterladen.")
+
+    if is_trainer:
+        # ---------- TERMIN ANLEGEN ----------
+        with trm_tab_neu:
+            art = st.radio("Art", ["Training", "Spiel"], horizontal=True, key="trm_neu_art")
+            if art == "Training":
+                wiederholung = st.radio("Wiederholung", ["Einzeltermin", "Serientermin (wöchentlich)"], horizontal=True, key="trm_neu_wdh")
+            else:
+                wiederholung = "Einzeltermin"
+
+            with st.form("trm_neu_form", clear_on_submit=False):
+                if wiederholung == "Einzeltermin":
+                    datum_neu = st.date_input("Datum", heute, format="DD.MM.YYYY", key="trm_neu_datum")
+                else:
+                    c_s1, c_s2 = st.columns(2)
+                    serie_start = c_s1.date_input("Erster Tag", heute, format="DD.MM.YYYY", key="trm_neu_start")
+                    serie_ende = c_s2.date_input("Letzter Tag (z. B. Saisonende)", heute + timedelta(days=90), format="DD.MM.YYYY", key="trm_neu_ende")
+                    serie_tage = st.multiselect("Wochentage", WOCHENTAGE_LANG, default=["Dienstag"], key="trm_neu_tage")
+
+                c_z1, c_z2, c_z3 = st.columns(3)
+                beginn = c_z1.time_input("Beginn", datetime.strptime("17:00", "%H:%M").time(), step=900, key="trm_neu_beginn")
+                ende = c_z2.time_input("Ende", datetime.strptime("18:30", "%H:%M").time(), step=900, key="trm_neu_ende_zeit")
+                treffen_an = c_z3.text_input("Treffen (optional, z. B. 16:45)", key="trm_neu_treffen")
+
+                gegner, heim, spielart = "", True, ""
+                if art == "Spiel":
+                    c_g1, c_g2, c_g3 = st.columns(3)
+                    gegner = c_g1.text_input("Gegner", placeholder="z. B. SC Victoria", key="trm_neu_gegner")
+                    heim = c_g2.radio("Heim oder Auswärts", ["Heim", "Auswärts"], horizontal=True, key="trm_neu_heim") == "Heim"
+                    spielart = c_g3.selectbox("Spielart", ["Ligaspiel", "Testspiel", "Pokalspiel", "Turnier"], key="trm_neu_spielart")
+                ort = st.text_input("Ort / Platz", key="trm_neu_ort")
+                notiz = st.text_area("Notiz (für alle sichtbar)", key="trm_neu_notiz", height=80)
+                anlegen = st.form_submit_button("💾 Termin anlegen", type="primary")
+
+            if anlegen:
+                if art == "Spiel" and not gegner.strip():
+                    st.error("Bitte einen Gegner eintragen.")
+                else:
+                    basis = {
+                        "art": art, "beginn": beginn.strftime("%H:%M"), "ende": ende.strftime("%H:%M"),
+                        "treffen": treffen_an.strip(), "ort": ort.strip(), "notiz": notiz.strip(),
+                        "gegner": gegner.strip(), "heim": heim, "spielart": spielart, "serie_id": "",
+                        "ausgefallen": False, "nicht_nominiert": [], "unentschuldigt": [], "antworten": {},
+                        "anwesenheit_uebernommen": False,
+                    }
+                    neue = []
+                    if wiederholung == "Einzeltermin":
+                        neue.append(dict(basis, id=neue_termin_id(), datum=str(datum_neu)))
+                    else:
+                        if serie_ende < serie_start:
+                            st.error("Der letzte Tag liegt vor dem ersten Tag.")
+                        elif not serie_tage:
+                            st.error("Bitte mindestens einen Wochentag wählen.")
+                        else:
+                            serie_id = neue_termin_id()
+                            tage_idx = {WOCHENTAGE_LANG.index(x) for x in serie_tage}
+                            tag = serie_start
+                            while tag <= serie_ende and len(neue) < 120:
+                                if tag.weekday() in tage_idx:
+                                    neue.append(dict(basis, id=neue_termin_id(), datum=str(tag), serie_id=serie_id, nicht_nominiert=[], unentschuldigt=[], antworten={}))
+                                tag += timedelta(days=1)
+                            if not neue:
+                                st.error("In diesem Zeitraum liegt kein passender Wochentag.")
+                    if neue:
+                        st.session_state.data.setdefault("termine", []).extend(neue)
+                        if speichere_daten(st.session_state.data):
+                            st.success(f"✅ {len(neue)} Termin(e) angelegt.")
+
+        # ---------- RÜCKMELDUNGEN & NACHBEREITUNG ----------
+        with trm_tab_rueck:
+            auswahl_termine = [t for t in reversed(alle_termine) if termin_datum(t) and termin_datum(t) >= heute - timedelta(days=60)]
+            if not auswahl_termine:
+                st.info("Noch keine Termine vorhanden.")
+            else:
+                # Standardauswahl: der nächste kommende Termin
+                naechster = next((i for i, t in enumerate(auswahl_termine) if termin_datum(t) < heute), len(auswahl_termine)) - 1
+                termin_ids = [t["id"] for t in auswahl_termine]
+                gew_id = st.selectbox("Termin", termin_ids, index=max(naechster, 0),
+                                      format_func=lambda i: termin_kurztext(next(t for t in auswahl_termine if t["id"] == i)) + (" (vorbei)" if termin_datum(next(t for t in auswahl_termine if t["id"] == i)) < heute else ""),
+                                      key="trm_rueck_auswahl")
+                t = next(x for x in st.session_state.data["termine"] if x["id"] == gew_id)
+                if t.get("ausgefallen"):
+                    st.warning("Dieser Termin ist als „fällt aus“ markiert.")
+                z = zaehle_rueckmeldungen(t)
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("✅ Dabei", z["zu"]); k2.metric("❌ Abgesagt", z["ab"])
+                k3.metric("🚫 Unentschuldigt", z["unentschuldigt"]); k4.metric("➖ Nicht nominiert", z["nicht_nominiert"])
+
+                status_text = {"zu": "✅ Dabei", "ab": "❌ Abgesagt", "unentschuldigt": "🚫 Unentschuldigt", "nicht_nominiert": "✅ Dabei"}
+                zeilen = []
+                for sid, p in spieler_nach_id.items():
+                    s = spieler_status(t, sid)
+                    antwort = t.get("antworten", {}).get(sid, {})
+                    zeilen.append({
+                        "ID": sid, "Name": p["name"],
+                        "Nominiert": s != "nicht_nominiert",
+                        "Status": status_text[s],
+                        "Grund": antwort.get("grund", "") if s == "ab" else "",
+                    })
+                df_rueck = pd.DataFrame(zeilen).sort_values("Name").reset_index(drop=True) if zeilen else pd.DataFrame(columns=["ID", "Name", "Nominiert", "Status", "Grund"])
+                st.caption("Nominiert abwählen = Spieler ist für diesen Termin nicht eingeplant (zählt nicht als Fehlen). "
+                           "„Unentschuldigt“ trägst du im Nachhinein ein, wenn jemand ohne Absage gefehlt hat.")
+                bearbeitet = st.data_editor(
+                    df_rueck, hide_index=True, use_container_width=True, disabled=["ID", "Name"], key=f"trm_editor_{gew_id}",
+                    column_config={
+                        "ID": None,
+                        "Nominiert": st.column_config.CheckboxColumn("Nominiert"),
+                        "Status": st.column_config.SelectboxColumn("Status", options=["✅ Dabei", "❌ Abgesagt", "🚫 Unentschuldigt"], required=True),
+                        "Grund": st.column_config.TextColumn("Grund der Absage"),
+                    },
+                )
+                if st.button("💾 Rückmeldungen speichern", type="primary", key="trm_rueck_speichern"):
+                    fuehre_termin_antworten_zusammen(st.session_state.data)
+                    nicht_nom, unent = [], []
+                    for _, row in bearbeitet.iterrows():
+                        sid = str(row["ID"])
+                        alt = spieler_status(t, sid)
+                        if not bool(row["Nominiert"]):
+                            nicht_nom.append(sid)
+                        neu = {"✅ Dabei": "zu", "❌ Abgesagt": "ab", "🚫 Unentschuldigt": "unentschuldigt"}[row["Status"]]
+                        if neu == "unentschuldigt":
+                            unent.append(sid)
+                            if alt == "ab":
+                                setze_antwort(t, sid, "zu")
+                        elif neu == "ab":
+                            alter_grund = t.get("antworten", {}).get(sid, {}).get("grund", "")
+                            if alt != "ab" or str(row["Grund"] or "") != alter_grund:
+                                setze_antwort(t, sid, "ab", str(row["Grund"] or ""))
+                        elif neu == "zu" and alt == "ab":
+                            setze_antwort(t, sid, "zu")
+                    t["nicht_nominiert"], t["unentschuldigt"] = nicht_nom, unent
+                    if speichere_daten(st.session_state.data):
+                        st.success("✅ Rückmeldungen gespeichert.")
+                    st.rerun()
+
+                if termin_datum(t) <= heute and not t.get("ausgefallen"):
+                    st.divider()
+                    st.markdown("#### 📥 In die Anwesenheit übernehmen")
+                    eintrag_typ = "training" if t.get("art") == "Training" else "spiel"
+                    st.caption(f"Trägt für alle nominierten Spieler die Anwesenheit am {t['datum']} ein (Typ „{eintrag_typ}“): "
+                               "Dabei = anwesend, Abgesagt und Unentschuldigt = nicht anwesend (mit Vermerk). "
+                               "Nicht nominierte Spieler bekommen keinen Eintrag. Ein vorhandener Eintrag für diesen Tag wird überschrieben. "
+                               "Speichere vorher die Rückmeldungen, falls du oben etwas geändert hast.")
+                    if t.get("anwesenheit_uebernommen"):
+                        st.info("Für diesen Termin wurde die Anwesenheit schon einmal übernommen.")
+                    if st.button("📥 Anwesenheit übernehmen", key="trm_uebernehmen"):
+                        anzahl = 0
+                        for sp in st.session_state.data["players"]:
+                            sid = str(sp.get("id"))
+                            if sid not in spieler_nach_id:
+                                continue
+                            s = spieler_status(t, sid)
+                            if s == "nicht_nominiert":
+                                continue
+                            vermerk = ""
+                            if s == "ab":
+                                g = t.get("antworten", {}).get(sid, {}).get("grund", "")
+                                vermerk = "Abgesagt" + (f": {g}" if g else "")
+                            elif s == "unentschuldigt":
+                                vermerk = "Unentschuldigt"
+                            sp.setdefault("training", [])
+                            vorhanden = next((e for e in sp["training"] if normalisiere_datum(e.get("date")) == t["datum"] and str(e.get("type", "")).strip().lower() == eintrag_typ), None)
+                            if vorhanden:
+                                vorhanden["present"] = s == "zu"
+                                if vermerk:
+                                    vorhanden["note"] = vermerk
+                            else:
+                                neuer = {"date": t["datum"], "type": eintrag_typ, "present": s == "zu"}
+                                if vermerk:
+                                    neuer["note"] = vermerk
+                                sp["training"].append(neuer)
+                            anzahl += 1
+                        t["anwesenheit_uebernommen"] = True
+                        if speichere_daten(st.session_state.data):
+                            st.success(f"✅ Anwesenheit für {anzahl} Spieler übernommen.")
+
+        # ---------- TERMINE BEARBEITEN ----------
+        with trm_tab_verwalten:
+            bearb_termine = [t for t in alle_termine if termin_datum(t) and termin_datum(t) >= heute - timedelta(days=60)]
+            if not bearb_termine:
+                st.info("Noch keine Termine vorhanden.")
+            else:
+                bearb_id = st.selectbox("Termin", [t["id"] for t in bearb_termine],
+                                        format_func=lambda i: termin_kurztext(next(t for t in bearb_termine if t["id"] == i)),
+                                        key="trm_bearb_auswahl")
+                t = next(x for x in st.session_state.data["termine"] if x["id"] == bearb_id)
+                with st.form(f"trm_bearb_form_{bearb_id}"):
+                    d_alt = termin_datum(t) or heute
+                    datum_b = st.date_input("Datum", d_alt, format="DD.MM.YYYY")
+                    c_b1, c_b2, c_b3 = st.columns(3)
+                    beginn_b = c_b1.text_input("Beginn (HH:MM)", t.get("beginn", ""))
+                    ende_b = c_b2.text_input("Ende (HH:MM)", t.get("ende", ""))
+                    treffen_b = c_b3.text_input("Treffen", t.get("treffen", ""))
+                    if t.get("art") == "Spiel":
+                        c_b4, c_b5, c_b6 = st.columns(3)
+                        gegner_b = c_b4.text_input("Gegner", t.get("gegner", ""))
+                        heim_b = c_b5.radio("Heim oder Auswärts", ["Heim", "Auswärts"], index=0 if t.get("heim", True) else 1, horizontal=True) == "Heim"
+                        arten = ["Ligaspiel", "Testspiel", "Pokalspiel", "Turnier"]
+                        spielart_b = c_b6.selectbox("Spielart", arten, index=arten.index(t.get("spielart")) if t.get("spielart") in arten else 0)
+                    ort_b = st.text_input("Ort / Platz", t.get("ort", ""))
+                    notiz_b = st.text_area("Notiz", t.get("notiz", ""), height=80)
+                    ausgefallen_b = st.checkbox("❌ Termin fällt aus", value=bool(t.get("ausgefallen")))
+                    speichern_b = st.form_submit_button("💾 Änderungen speichern", type="primary")
+                if speichern_b:
+                    fehlerhaft = [x for x in (beginn_b, ende_b) if x.strip() and not re.fullmatch(r"\d{1,2}:\d{2}", x.strip())]
+                    if fehlerhaft:
+                        st.error("Bitte Uhrzeiten im Format HH:MM eingeben, z. B. 17:00.")
+                    else:
+                        t.update({"datum": str(datum_b), "beginn": beginn_b.strip().zfill(5), "ende": ende_b.strip().zfill(5) if ende_b.strip() else "",
+                                  "treffen": treffen_b.strip(), "ort": ort_b.strip(), "notiz": notiz_b.strip(), "ausgefallen": ausgefallen_b})
+                        if t.get("art") == "Spiel":
+                            t.update({"gegner": gegner_b.strip(), "heim": heim_b, "spielart": spielart_b})
+                        if speichere_daten(st.session_state.data):
+                            st.success("✅ Termin gespeichert.")
+                        st.rerun()
+
+                st.divider()
+                if bestaetige_loeschen(f"trm_del_{bearb_id}", "🗑️ Diesen Termin löschen"):
+                    st.session_state.data["termine"] = [x for x in st.session_state.data["termine"] if x["id"] != bearb_id]
+                    if speichere_daten(st.session_state.data):
+                        st.toast("🗑️ Termin gelöscht")
+                    st.rerun()
+                if t.get("serie_id"):
+                    ab_tag = t["datum"]
+                    rest = [x for x in st.session_state.data["termine"] if x.get("serie_id") == t["serie_id"] and x.get("datum", "") >= ab_tag]
+                    if bestaetige_loeschen(f"trm_del_serie_{bearb_id}", f"🗑️ Serie ab diesem Termin löschen ({len(rest)} Termine)"):
+                        st.session_state.data["termine"] = [x for x in st.session_state.data["termine"]
+                                                            if not (x.get("serie_id") == t["serie_id"] and x.get("datum", "") >= ab_tag)]
+                        if speichere_daten(st.session_state.data):
+                            st.toast(f"🗑️ {len(rest)} Termine der Serie gelöscht")
+                        st.rerun()
+
 # --- TAB 9: LIGA-ZENTRALE ---
 if selected_tab == "🏆 Liga-Tabelle":
     st.subheader("🏆 Liga-Zentrale (U13 Bezirksliga 04)")
