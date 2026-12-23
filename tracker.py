@@ -5525,7 +5525,7 @@ if selected_tab == "📅 Termine":
                             if frist_abgelaufen(t):
                                 st.caption(f"Die Frist für Zu- und Absagen ist abgelaufen ({frist_text(t)}). Änderungen bitte direkt beim Trainer melden.")
                             else:
-                                kommentar = st.text_input("Kommentar (optional)", value=kommentar_alt, key=f"trm_grund_{t['id']}",
+                                kommentar = st.text_input("Kommentar (Pflicht bei Vielleicht und Absage)", value=kommentar_alt, key=f"trm_grund_{t['id']}",
                                                           placeholder="z. B. komme 10 Min. später, krank, Familienfeier")
                                 b_zu, b_viel, b_ab = st.columns(3)
                                 neue_wahl = None
@@ -5535,7 +5535,9 @@ if selected_tab == "📅 Termine":
                                     neue_wahl = "vielleicht"
                                 if b_ab.button("❌ Absagen", key=f"trm_ab_{t['id']}", use_container_width=True, type="primary" if status == "ab" else "secondary"):
                                     neue_wahl = "ab"
-                                if neue_wahl:
+                                if neue_wahl in ("vielleicht", "ab") and not kommentar.strip():
+                                    st.error("Bitte gib bei „Vielleicht“ und „Absagen“ einen Kommentar ein, z. B. den Grund.")
+                                elif neue_wahl:
                                     fuehre_termin_antworten_zusammen(st.session_state.data)
                                     setze_antwort(t, sid, neue_wahl, kommentar)
                                     if speichere_daten(st.session_state.data):
