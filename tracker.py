@@ -2362,7 +2362,7 @@ def _cloud_sync_worker(payload_str, url):
 #   id, art ("Training"/"Spiel"/"Event"), titel (nur bei Events, z. B. "Teamabend"), datum (JJJJ-MM-TT), beginn, ende, treffen (HH:MM), ort, notiz,
 #   gegner, heim (True/False), spielart, serie_id, ausgefallen (True/False),
 #   nicht_nominiert [Spieler-IDs], unentschuldigt [Spieler-IDs],
-#   antworten {Spieler-ID: {"status": "ab"/"zu", "grund": "", "zeit": "JJJJ-MM-TTTHH:MM:SS"}},
+#   antworten {Spieler-ID: {"status": "zu"/"vielleicht"/"ab", "grund": "" (Kommentar des Spielers), "zeit": "JJJJ-MM-TTTHH:MM:SS"}},
 #   anwesenheit_uebernommen (True/False),
 #   frist_stunden (bis wie viele Stunden vor Beginn Spieler selbst zu-/absagen können, 0 = bis Beginn)
 # Events (z. B. Teamabend) landen in der Anwesenheit unter diesem Typ und zählen standardmäßig nicht zur Beteiligung
@@ -2442,20 +2442,27 @@ def termin_kurztext(termin):
     return f"{tag} {zeit} · {termin_titel(termin)}".strip()
 
 def spieler_status(termin, spieler_id):
-    """'nicht_nominiert', 'unentschuldigt', 'ab' oder 'zu' (Standard: dabei)."""
+    """'nicht_nominiert', 'unentschuldigt', 'ab', 'vielleicht' oder 'zu' (Standard: dabei)."""
     sid = str(spieler_id)
     if sid in termin.get("nicht_nominiert", []):
         return "nicht_nominiert"
     if sid in termin.get("unentschuldigt", []):
         return "unentschuldigt"
-    if termin.get("antworten", {}).get(sid, {}).get("status") == "ab":
-        return "ab"
+    antwort_status = termin.get("antworten", {}).get(sid, {}).get("status")
+    if antwort_status in ("ab", "vielleicht"):
+        return antwort_status
     return "zu"
+
+# Wie „Vielleicht“ in der Live-Beteiligung zählt: True = als anwesend, False = als nicht anwesend
+VIELLEICHT_ZAEHLT_ALS_DABEI = False  # von Pascal am 23.12.2026 so festgelegt
+
+def spieler_kommentar(termin, spieler_id):
+    return termin.get("antworten", {}).get(str(spieler_id), {}).get("grund", "")
 
 def setze_antwort(termin, spieler_id, status, grund=""):
     termin.setdefault("antworten", {})[str(spieler_id)] = {
         "status": status,
-        "grund": grund.strip() if status == "ab" else "",
+        "grund": str(grund or "").strip(),
         "zeit": datetime.now().isoformat(timespec="seconds"),
     }
 
@@ -2505,23 +2512,26 @@ def uebernehme_anwesenheit(termin, spieler_liste, eintrag_typ, nur_fehlende=Fals
         if s == "nicht_nominiert":
             continue
         vermerk = ""
+        g = spieler_kommentar(termin, sid)
         if s == "ab":
-            g = termin.get("antworten", {}).get(sid, {}).get("grund", "")
             vermerk = "Abgesagt" + (f": {g}" if g else "")
+        elif s == "vielleicht":
+            vermerk = "Vielleicht" + (f": {g}" if g else "")
         elif s == "unentschuldigt":
             vermerk = "Unentschuldigt"
+        anwesend = s == "zu" or (s == "vielleicht" and VIELLEICHT_ZAEHLT_ALS_DABEI)
         sp.setdefault("training", [])
         vorhanden = next((e for e in sp["training"] if normalisiere_datum(e.get("date")) == termin["datum"] and str(e.get("type", "")).strip().lower() == eintrag_typ.lower()), None)
         if vorhanden and nur_fehlende:
             continue
         if vorhanden:
-            vorhanden["present"] = s == "zu"
+            vorhanden["present"] = anwesend
             if vermerk:
                 vorhanden["note"] = vermerk
-            elif str(vorhanden.get("note", "")).startswith(("Abgesagt", "Unentschuldigt")):
+            elif str(vorhanden.get("note", "")).startswith(("Abgesagt", "Unentschuldigt", "Vielleicht")):
                 vorhanden["note"] = ""
         else:
-            neuer = {"date": termin["datum"], "type": eintrag_typ, "present": s == "zu"}
+            neuer = {"date": termin["datum"], "type": eintrag_typ, "present": anwesend}
             if vermerk:
                 neuer["note"] = vermerk
             sp["training"].append(neuer)
@@ -5445,11 +5455,19 @@ if selected_tab == "📅 Termine":
     # Neueste Antworten anderer (z. B. Eltern) holen, bevor etwas angezeigt wird
     fuehre_termin_antworten_zusammen(st.session_state.data)
     alle_termine = sorted(st.session_state.data.setdefault("termine", []), key=lambda t: (t.get("datum", ""), t.get("beginn", "")))
+    # Filter nach Art (gilt für Liste, Kalenderexport, Rückmeldungen und Bearbeiten)
+    _art_namen = {"Training": "🏃‍♂️ Training", "Spiel": "⚽ Spiele", "Event": "🎉 Events"}
+    gewaehlte_arten = st.pills("Anzeigen:", list(_art_namen), default=list(_art_namen), selection_mode="multi",
+                               format_func=_art_namen.get, key="trm_filter_art")
+    if gewaehlte_arten:
+        alle_termine = [t for t in alle_termine if t.get("art", "Training") in gewaehlte_arten]
+    else:
+        st.caption("Keine Art gewählt, es werden alle Termine angezeigt.")
     heute = datetime.now().date()
     spieler_nach_id = {str(p["id"]): p for p in nur_spieler}
 
     def zaehle_rueckmeldungen(termin):
-        zahlen = {"zu": 0, "ab": 0, "unentschuldigt": 0, "nicht_nominiert": 0}
+        zahlen = {"zu": 0, "vielleicht": 0, "ab": 0, "unentschuldigt": 0, "nicht_nominiert": 0}
         for sid in spieler_nach_id:
             zahlen[spieler_status(termin, sid)] += 1
         return zahlen
@@ -5491,35 +5509,39 @@ if selected_tab == "📅 Termine":
 
                 if not t.get("ausgefallen"):
                     z = zaehle_rueckmeldungen(t)
-                    st.caption(f"✅ {z['zu']} dabei · ❌ {z['ab']} abgesagt" + (f" · {z['nicht_nominiert']} nicht nominiert" if is_trainer and z["nicht_nominiert"] else ""))
+                    st.caption(f"✅ {z['zu']} dabei · 🤔 {z['vielleicht']} vielleicht · ❌ {z['ab']} abgesagt" + (f" · {z['nicht_nominiert']} nicht nominiert" if is_trainer and z["nicht_nominiert"] else ""))
 
                     if logged_in_player and not is_trainer:
                         sid = str(logged_in_player["id"])
                         status = spieler_status(t, sid)
-                        if frist_abgelaufen(t) and status != "nicht_nominiert":
-                            st.write(("❌ Du hast abgesagt." if status == "ab" else "✅ Du bist dabei.")
-                                     + f" Die Frist für Zu- und Absagen ist abgelaufen ({frist_text(t)}). Änderungen bitte direkt beim Trainer melden.")
-                        elif status == "nicht_nominiert":
+                        kommentar_alt = spieler_kommentar(t, sid)
+                        status_saetze = {"zu": "✅ Du bist dabei", "vielleicht": "🤔 Du hast „vielleicht“ angegeben", "ab": "❌ Du hast abgesagt"}
+                        if status == "nicht_nominiert":
                             st.write("➖ Für diesen Termin bist du nicht eingeplant.")
-                        elif status == "ab":
-                            grund = t.get("antworten", {}).get(sid, {}).get("grund", "")
-                            st.write("❌ Du hast abgesagt" + (f" ({grund})" if grund else "") + ".")
-                            if st.button("✅ Doch dabei", key=f"trm_zu_{t['id']}"):
-                                fuehre_termin_antworten_zusammen(st.session_state.data)
-                                setze_antwort(t, sid, "zu")
-                                if speichere_daten(st.session_state.data):
-                                    st.toast("✅ Zusage gespeichert")
-                                st.rerun()
+                        elif status == "unentschuldigt":
+                            st.write("🚫 Für diesen Termin bist du als unentschuldigt eingetragen.")
                         else:
-                            st.write("✅ Du bist dabei.")
-                            c_grund, c_btn = st.columns([3, 1])
-                            grund = c_grund.text_input("Grund (optional)", key=f"trm_grund_{t['id']}", placeholder="z. B. krank, Familienfeier", label_visibility="collapsed")
-                            if c_btn.button("❌ Absagen", key=f"trm_ab_{t['id']}", use_container_width=True):
-                                fuehre_termin_antworten_zusammen(st.session_state.data)
-                                setze_antwort(t, sid, "ab", grund)
-                                if speichere_daten(st.session_state.data):
-                                    st.toast("❌ Absage gespeichert")
-                                st.rerun()
+                            st.write(status_saetze[status] + (f" · 💬 „{kommentar_alt}“" if kommentar_alt else "") + ".")
+                            if frist_abgelaufen(t):
+                                st.caption(f"Die Frist für Zu- und Absagen ist abgelaufen ({frist_text(t)}). Änderungen bitte direkt beim Trainer melden.")
+                            else:
+                                kommentar = st.text_input("Kommentar (optional)", value=kommentar_alt, key=f"trm_grund_{t['id']}",
+                                                          placeholder="z. B. komme 10 Min. später, krank, Familienfeier")
+                                b_zu, b_viel, b_ab = st.columns(3)
+                                neue_wahl = None
+                                if b_zu.button("✅ Dabei", key=f"trm_zu_{t['id']}", use_container_width=True, type="primary" if status == "zu" else "secondary"):
+                                    neue_wahl = "zu"
+                                if b_viel.button("🤔 Vielleicht", key=f"trm_vl_{t['id']}", use_container_width=True, type="primary" if status == "vielleicht" else "secondary"):
+                                    neue_wahl = "vielleicht"
+                                if b_ab.button("❌ Absagen", key=f"trm_ab_{t['id']}", use_container_width=True, type="primary" if status == "ab" else "secondary"):
+                                    neue_wahl = "ab"
+                                if neue_wahl:
+                                    fuehre_termin_antworten_zusammen(st.session_state.data)
+                                    setze_antwort(t, sid, neue_wahl, kommentar)
+                                    if speichere_daten(st.session_state.data):
+                                        st.toast({"zu": "✅ Zusage gespeichert", "vielleicht": "🤔 „Vielleicht“ gespeichert", "ab": "❌ Absage gespeichert"}[neue_wahl])
+                                    st.rerun()
+                                st.caption("Der markierte Knopf ist deine aktuelle Antwort. Einen geänderten Kommentar speicherst du mit einem Klick auf deine Antwort.")
 
         # Kalenderexport (.ics) – Spieler bekommen nur die Termine, für die sie eingeplant sind
         st.divider()
@@ -5634,11 +5656,11 @@ if selected_tab == "📅 Termine":
                 if t.get("ausgefallen"):
                     st.warning("Dieser Termin ist als „fällt aus“ markiert.")
                 z = zaehle_rueckmeldungen(t)
-                k1, k2, k3, k4 = st.columns(4)
-                k1.metric("✅ Dabei", z["zu"]); k2.metric("❌ Abgesagt", z["ab"])
-                k3.metric("🚫 Unentschuldigt", z["unentschuldigt"]); k4.metric("➖ Nicht nominiert", z["nicht_nominiert"])
+                k1, k2, k3, k4, k5 = st.columns(5)
+                k1.metric("✅ Dabei", z["zu"]); k2.metric("🤔 Vielleicht", z["vielleicht"]); k3.metric("❌ Abgesagt", z["ab"])
+                k4.metric("🚫 Unentschuldigt", z["unentschuldigt"]); k5.metric("➖ Nicht nominiert", z["nicht_nominiert"])
 
-                status_text = {"zu": "✅ Dabei", "ab": "❌ Abgesagt", "unentschuldigt": "🚫 Unentschuldigt", "nicht_nominiert": "✅ Dabei"}
+                status_text = {"zu": "✅ Dabei", "vielleicht": "🤔 Vielleicht", "ab": "❌ Abgesagt", "unentschuldigt": "🚫 Unentschuldigt", "nicht_nominiert": "✅ Dabei"}
                 zeilen = []
                 for sid, p in spieler_nach_id.items():
                     s = spieler_status(t, sid)
@@ -5647,9 +5669,9 @@ if selected_tab == "📅 Termine":
                         "ID": sid, "Name": p["name"],
                         "Nominiert": s != "nicht_nominiert",
                         "Status": status_text[s],
-                        "Grund": antwort.get("grund", "") if s == "ab" else "",
+                        "Kommentar": antwort.get("grund", ""),
                     })
-                df_rueck = pd.DataFrame(zeilen).sort_values("Name").reset_index(drop=True) if zeilen else pd.DataFrame(columns=["ID", "Name", "Nominiert", "Status", "Grund"])
+                df_rueck = pd.DataFrame(zeilen).sort_values("Name").reset_index(drop=True) if zeilen else pd.DataFrame(columns=["ID", "Name", "Nominiert", "Status", "Kommentar"])
                 st.caption("Nominiert abwählen = Spieler ist für diesen Termin nicht eingeplant (zählt nicht als Fehlen). "
                            "„Unentschuldigt“ trägst du im Nachhinein ein, wenn jemand ohne Absage gefehlt hat.")
                 bearbeitet = st.data_editor(
@@ -5657,8 +5679,8 @@ if selected_tab == "📅 Termine":
                     column_config={
                         "ID": None,
                         "Nominiert": st.column_config.CheckboxColumn("Nominiert"),
-                        "Status": st.column_config.SelectboxColumn("Status", options=["✅ Dabei", "❌ Abgesagt", "🚫 Unentschuldigt"], required=True),
-                        "Grund": st.column_config.TextColumn("Grund der Absage"),
+                        "Status": st.column_config.SelectboxColumn("Status", options=["✅ Dabei", "🤔 Vielleicht", "❌ Abgesagt", "🚫 Unentschuldigt"], required=True),
+                        "Kommentar": st.column_config.TextColumn("Kommentar"),
                     },
                 )
                 if st.button("💾 Rückmeldungen speichern", type="primary", key="trm_rueck_speichern"):
@@ -5666,20 +5688,18 @@ if selected_tab == "📅 Termine":
                     nicht_nom, unent = [], []
                     for _, row in bearbeitet.iterrows():
                         sid = str(row["ID"])
-                        alt = spieler_status(t, sid)
                         if not bool(row["Nominiert"]):
                             nicht_nom.append(sid)
-                        neu = {"✅ Dabei": "zu", "❌ Abgesagt": "ab", "🚫 Unentschuldigt": "unentschuldigt"}[row["Status"]]
+                        neu = {"✅ Dabei": "zu", "🤔 Vielleicht": "vielleicht", "❌ Abgesagt": "ab", "🚫 Unentschuldigt": "unentschuldigt"}[row["Status"]]
+                        kommentar_neu = "" if pd.isna(row["Kommentar"]) else str(row["Kommentar"]).strip()
+                        bisher = t.get("antworten", {}).get(sid, {})
+                        bisher_status = bisher.get("status", "zu")
                         if neu == "unentschuldigt":
                             unent.append(sid)
-                            if alt == "ab":
-                                setze_antwort(t, sid, "zu")
-                        elif neu == "ab":
-                            alter_grund = t.get("antworten", {}).get(sid, {}).get("grund", "")
-                            if alt != "ab" or str(row["Grund"] or "") != alter_grund:
-                                setze_antwort(t, sid, "ab", str(row["Grund"] or ""))
-                        elif neu == "zu" and alt == "ab":
-                            setze_antwort(t, sid, "zu")
+                            if kommentar_neu != bisher.get("grund", ""):
+                                setze_antwort(t, sid, bisher_status, kommentar_neu)
+                        elif neu != bisher_status or kommentar_neu != bisher.get("grund", ""):
+                            setze_antwort(t, sid, neu, kommentar_neu)
                     t["nicht_nominiert"], t["unentschuldigt"] = nicht_nom, unent
                     nachgezogen = False
                     if t.get("anwesenheit_uebernommen") and t.get("art") in ("Training", "Spiel"):
@@ -5791,7 +5811,7 @@ if selected_tab == "📅 Termine":
 
 # --- TAB 9: LIGA-ZENTRALE ---
 if selected_tab == "🏆 Liga-Zentrale":
-    st.subheader("🏆 Liga-Zentrale (U13 Bezirksliga 04)")
+    st.subheader("🏆 Liga-Zentrale")
     st.link_button("👕 Unsere Mannschaftsseite auf fussball.de", FUSSBALL_DE_MANNSCHAFT_URL)
 
     # Offizielle fussball.de-Widgets (Tabelle, Spiele). Der Code kommt aus dem
