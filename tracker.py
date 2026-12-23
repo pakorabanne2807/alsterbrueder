@@ -5525,8 +5525,8 @@ if selected_tab == "📅 Termine":
                             if frist_abgelaufen(t):
                                 st.caption(f"Die Frist für Zu- und Absagen ist abgelaufen ({frist_text(t)}). Änderungen bitte direkt beim Trainer melden.")
                             else:
-                                kommentar = st.text_input("Kommentar (Pflicht bei Vielleicht und Absage)", value=kommentar_alt, key=f"trm_grund_{t['id']}",
-                                                          placeholder="z. B. komme 10 Min. später, krank, Familienfeier")
+                                kommentar = st.text_input("Grund (Pflicht bei Vielleicht und Absage) · Kommentar (optional bei Zusage)", value=kommentar_alt, key=f"trm_grund_{t['id']}",
+                                                          placeholder="z. B. krank, Familienfeier oder: komme 10 Min. später")
                                 b_zu, b_viel, b_ab = st.columns(3)
                                 neue_wahl = None
                                 if b_zu.button("✅ Dabei", key=f"trm_zu_{t['id']}", use_container_width=True, type="primary" if status == "zu" else "secondary"):
@@ -5536,14 +5536,14 @@ if selected_tab == "📅 Termine":
                                 if b_ab.button("❌ Absagen", key=f"trm_ab_{t['id']}", use_container_width=True, type="primary" if status == "ab" else "secondary"):
                                     neue_wahl = "ab"
                                 if neue_wahl in ("vielleicht", "ab") and not kommentar.strip():
-                                    st.error("Bitte gib bei „Vielleicht“ und „Absagen“ einen Kommentar ein, z. B. den Grund.")
+                                    st.error("Bitte gib bei „Vielleicht“ und „Absagen“ den Grund an.")
                                 elif neue_wahl:
                                     fuehre_termin_antworten_zusammen(st.session_state.data)
                                     setze_antwort(t, sid, neue_wahl, kommentar)
                                     if speichere_daten(st.session_state.data):
                                         st.toast({"zu": "✅ Zusage gespeichert", "vielleicht": "🤔 „Vielleicht“ gespeichert", "ab": "❌ Absage gespeichert"}[neue_wahl])
                                     st.rerun()
-                                st.caption("Der markierte Knopf ist deine aktuelle Antwort. Einen geänderten Kommentar speicherst du mit einem Klick auf deine Antwort.")
+                                st.caption("Der markierte Knopf ist deine aktuelle Antwort. Einen geänderten Grund oder Kommentar speicherst du mit einem Klick auf deine Antwort.")
 
         # Kalenderexport (.ics) – Spieler bekommen nur die Termine, für die sie eingeplant sind
         st.divider()
