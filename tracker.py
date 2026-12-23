@@ -35,7 +35,7 @@ def zeige_html(html_code, height, auto_hoehe=False):
         import streamlit.components.v1 as components
         components.html(html_code, height=height, scrolling=True)
 
-# --- FUSSBALL.DE (Liga-Tabelle-Seite) ---
+# --- FUSSBALL.DE (Liga-Zentrale-Seite) ---
 FUSSBALL_DE_MANNSCHAFT_URL = "https://www.fussball.de/mannschaft/alsterbrueder-1d-jun-a1-alsterbrueder-hamburg/-/saison/2627/team-id/01DNB4OGRK000000VV0AG811VUHA37O7#!/"
 # Hier den Code aus dem fussball.de-Widget-Center einfügen (zwischen die drei Anführungszeichen).
 # Leer gelassene Einträge werden nicht angezeigt.
@@ -3263,13 +3263,13 @@ available_tabs = ["📊 Übersicht", "📅 Termine", "📜 Team-DNA", "📐 Stan
 
 if logged_in_player or is_trainer: available_tabs += ["🎥 Videoanalyse"]
 if is_trainer: available_tabs += ["🏃‍♂️ Kader", "⚽ Spiel loggen", "🤖 KI Twin-Teams", "📥 Import (SpielerPlus)", "📋 Trainingsplaner"]
-available_tabs += ["🏆 Liga-Tabelle"]
+available_tabs += ["🏆 Liga-Zentrale"]
 
 tab_slugs = {
     "📊 Übersicht": "uebersicht", "📅 Termine": "termine", "📜 Team-DNA": "dna", "📐 Standards": "standards", "🔍 Spieler-Profile": "profile", 
     "📖 Spielübersicht": "spieluebersicht", "🎮 Challenge & Quiz": "challenge", "🎥 Videoanalyse": "video", 
     "🏃‍♂️ Kader": "kader", "⚽ Spiel loggen": "spiel-loggen", "🤖 KI Twin-Teams": "ki-teams", 
-    "📥 Import (SpielerPlus)": "import", "📋 Trainingsplaner": "planer", "🏆 Liga-Tabelle": "liga"
+    "📥 Import (SpielerPlus)": "import", "📋 Trainingsplaner": "planer", "🏆 Liga-Zentrale": "liga"
 }
 slug_to_tab = {v: k for k, v in tab_slugs.items()}
 url_slug = st.query_params.get("tab", "uebersicht")
@@ -5790,9 +5790,8 @@ if selected_tab == "📅 Termine":
                         st.rerun()
 
 # --- TAB 9: LIGA-ZENTRALE ---
-if selected_tab == "🏆 Liga-Tabelle":
+if selected_tab == "🏆 Liga-Zentrale":
     st.subheader("🏆 Liga-Zentrale (U13 Bezirksliga 04)")
-    st.link_button("🌐 Offizielle fussball.de Tabelle öffnen", "https://www.fussball.de/spieltagsuebersicht/u13-bzl-04-herbst-bezirksebene-hamburg-d-junioren-bezirksliga-d-junioren-saison2627-hamburg/-/staffel/031G9LF3S4000005VS5489BTVVG7L386-G#!/", type="primary")
     st.link_button("👕 Unsere Mannschaftsseite auf fussball.de", FUSSBALL_DE_MANNSCHAFT_URL)
 
     # Offizielle fussball.de-Widgets (Tabelle, Spiele). Der Code kommt aus dem
@@ -5802,9 +5801,16 @@ if selected_tab == "🏆 Liga-Tabelle":
         if _widget_code.strip():
             _widgets_vorhanden = True
             st.markdown(f"#### {_titel}")
+            # Höhe passt sich automatisch dem Widget an, Breite immer = Bildschirmbreite
+            # -> kein Scrollen innerhalb des Widgets nötig.
             zeige_html(
+                "<style>"
+                "html, body { margin: 0; padding: 0; overflow: hidden; }"
+                ".fussballde_widget, .fussballde_widget iframe { width: 100% !important; max-width: 100% !important; border: 0; }"
+                "</style>"
                 '<div style="font-family:sans-serif;">' + _widget_code + "</div>",
                 height=650,
+                auto_hoehe=True,
             )
     if not _widgets_vorhanden:
         st.info("Tabelle und Spielplan von fussball.de erscheinen hier, sobald die Widget-Codes eingetragen sind.")
