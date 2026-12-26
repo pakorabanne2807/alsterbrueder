@@ -2216,6 +2216,8 @@ def bereite_cloud_daten(data):
         for t in p.get("training", []):
             if "note" in t and not t["note"]:
                 del t["note"]
+            if "siegerfoto" in t and not t["siegerfoto"]:
+                del t["siegerfoto"]
     return kopie
 
 def cloud_text(data):
@@ -2355,7 +2357,12 @@ def lade_daten():
                 
                 if key not in cleaned_training:
                     cleaned_training[key] = {"date": norm_date, "type": t_type, "present": t.get("present", False), "note": t.get("note", "")}
+                    if t.get("siegerfoto"):
+                        cleaned_training[key]["siegerfoto"] = True
                 else:
+                    # Siegerfoto-Vermerk bei Duplikaten behalten
+                    if t.get("siegerfoto"):
+                        cleaned_training[key]["siegerfoto"] = True
                     # Falls bei einem Duplikat Anwesenheit hinterlegt war, behalten wir diese
                     if t.get("present"):
                         cleaned_training[key]["present"] = True
@@ -4939,7 +4946,7 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                         "Name": p["name"],
                         "Anwesenheit Status": status_txt,
                         "Anwesend ⚽": bool(war_anwesend),
-                        "🏆 Siegerfoto-Team": False
+                        "🏆 Siegerfoto-Team": bool(sp_eintrag and sp_eintrag.get("siegerfoto"))
                     })
                     
                 df_tr_log = pd.DataFrame(tr_spieler_daten)
@@ -4971,7 +4978,7 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                         "ID": str(p["id"]),
                         "Name": p["name"],
                         "Anwesend ⚽": is_anw_init,
-                        "🏆 Siegerfoto-Team": False
+                        "🏆 Siegerfoto-Team": bool(ex_eintrag and ex_eintrag.get("siegerfoto"))
                     })
                     
                 df_tr_log = pd.DataFrame(tr_spieler_daten)
@@ -4991,10 +4998,15 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                     use_container_width=True
                 )
             
-            st.info("📸 Siegerfotos werden als Zähler gespeichert: Jedes Häkchen bei „Siegerfoto?“ zählt beim Speichern +1 Foto und +15 EP. "
-                    "Bereits eingetragene Siegerfotos bleiben erhalten. Wenn du nur die Anwesenheit korrigierst, lass die Siegerfoto-Häkchen leer, sonst wird doppelt gezählt.")
+            st.caption("📸 Siegerfotos werden pro Training gespeichert. Ein neues Häkchen zählt +1 Foto und +15 EP, ein entferntes Häkchen zieht beides wieder ab. "
+                       "Erneutes Speichern zählt nichts doppelt.")
+            nur_vermerken = st.checkbox(
+                "Siegerfotos nur vermerken, nicht zählen (für Fotos, die schon vor dieser Änderung gezählt wurden)",
+                key="tr_log_nur_vermerken",
+                help="Für Trainings, deren Siegerfotos du schon früher eingetragen hast: Die Häkchen werden am Training gespeichert, Foto-Zähler und EP bleiben unverändert.")
             if st.button("💾 Trainingseinheit speichern", type="primary", key="save_tr_log_btn"):
                 anwesenheit_geaendert = 0
+                siegerfotos_geaendert = 0
                 for index, row in editiertes_tr_log.iterrows():
                     sp = next((x for x in st.session_state.data["players"] if str(x["id"]) == str(row["ID"])), None)
                     if sp:
@@ -5029,15 +5041,29 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                             else:
                                 sp["training"].append({"date": selected_tr_date_str, "type": "training", "present": is_anw, "note": tr_kommentar.strip()})
                             
-                        # Siegerfoto-Zähler anpassen
-                        if is_winner:
-                            sp["winner_pics_count"] = sp.get("winner_pics_count", 0) + 1
-                            sp["points"] = sp.get("points", 0) + 15  # +15 EP für das Siegerfoto
+                        # Siegerfoto am Training vermerken; gezählt wird nur, wenn sich das Häkchen geändert hat
+                        tr_eintrag = next((t for t in sp["training"] if t.get("date") == selected_tr_date_str and str(t.get("type", "")).strip().lower() == "training"), None)
+                        if is_winner and tr_eintrag is None:
+                            # Wer auf dem Siegerfoto ist, war beim Training
+                            tr_eintrag = {"date": selected_tr_date_str, "type": "training", "present": True, "note": tr_kommentar.strip()}
+                            sp["training"].append(tr_eintrag)
+                        war_winner = bool(tr_eintrag and tr_eintrag.get("siegerfoto"))
+                        if tr_eintrag is not None and is_winner != war_winner:
+                            if is_winner:
+                                tr_eintrag["siegerfoto"] = True
+                            else:
+                                tr_eintrag.pop("siegerfoto", None)
+                            if not nur_vermerken:
+                                schritt = 1 if is_winner else -1
+                                sp["winner_pics_count"] = max(sp.get("winner_pics_count", 0) + schritt, 0)
+                                sp["points"] = max(sp.get("points", 0) + 15 * schritt, 0)  # ±15 EP für das Siegerfoto
+                                siegerfotos_geaendert += 1
                             
                 berechne_statistiken.clear()
                 if speichere_daten(st.session_state.data):
                     st.balloons()
-                    st.toast(f"🎉 Training vom {selected_tr_date_str} gespeichert" + (f" · Anwesenheit bei {anwesenheit_geaendert} Spieler(n) geändert" if anwesenheit_geaendert else ""))
+                    st.toast(f"🎉 Training vom {selected_tr_date_str} gespeichert" + (f" · Anwesenheit bei {anwesenheit_geaendert} Spieler(n) geändert" if anwesenheit_geaendert else "")
+                             + (f" · Siegerfotos bei {siegerfotos_geaendert} Spieler(n) angepasst" if siegerfotos_geaendert else ""))
                 st.rerun()
 
     with tab_match_log:
