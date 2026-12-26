@@ -3420,6 +3420,52 @@ def zeige_antwort_bereich(t, spieler_id, prefix):
                 st.rerun()
             st.caption("Der markierte Knopf ist deine aktuelle Antwort. Einen geänderten Grund oder Kommentar speicherst du mit einem Klick auf deine Antwort.")
 
+def teilnahme_nach_art(spieler):
+    """Trainings und Spiele getrennt: (Trainings dabei, Trainings gesamt, Spiele dabei, Spiele gesamt), ab dem ersten Training."""
+    spiel_woerter = ("spiel", "match", "game", "turnier", "liga", "pokal")
+    tr_da = tr_ges = sp_da = sp_ges = 0
+    for t in ab_erstem_training(spieler.get("training", [])):
+        typ = str(t.get("type", "Training")).strip().lower()
+        if typ == "training":
+            tr_ges += 1
+            tr_da += 1 if t.get("present") else 0
+        elif "training" not in typ and any(w in typ for w in spiel_woerter):
+            sp_ges += 1
+            sp_da += 1 if t.get("present") else 0
+    return tr_da, tr_ges, sp_da, sp_ges
+
+LEVEL_STUFEN = [(0, "🟢 Jugend-Rookie"), (50, "🔵 Stammspieler"), (150, "🟣 Team-Leader"), (300, "👑 Alsterbrüder-Legende")]
+CLUB_STUFEN = [(50, "🥉 Bronze-Club"), (75, "🥈 Silber-Club"), (90, "🥇 Gold-Club")]
+
+def vergangene_termine_sortiert(spieler):
+    """Vergangene, gezählte Termine des Spielers (ab erstem Training), ältester zuerst."""
+    heute_str = jetzt_hamburg().strftime("%Y-%m-%d")
+    liste = [t for t in ab_erstem_training(spieler.get("training", []))
+             if zaehlt_standardmaessig(t.get("type", "Training"))
+             and normalisiere_datum(t.get("date")) and normalisiere_datum(t.get("date")) <= heute_str]
+    return sorted(liste, key=lambda t: normalisiere_datum(t.get("date")))
+
+def anwesenheits_serie(termine_sortiert):
+    """(aktuelle Serie, längste Serie): Termine in Folge dabei."""
+    aktuell = laengste = lauf = 0
+    for t in termine_sortiert:
+        lauf = lauf + 1 if t.get("present") else 0
+        laengste = max(laengste, lauf)
+    for t in reversed(termine_sortiert):
+        if not t.get("present"):
+            break
+        aktuell += 1
+    return aktuell, laengste
+
+def naechste_stufe(wert, stufen):
+    """Nächste Stufe über dem Wert als (Schwelle, Name, Startwert der aktuellen Stufe) oder None."""
+    start = 0
+    for schwelle, name in stufen:
+        if wert < schwelle:
+            return schwelle, name, start
+        start = schwelle
+    return None
+
 STATUS_SYMBOL = {"zu": "✅", "vielleicht": "🤔", "ab": "❌", "unentschuldigt": "🚫", "nicht_nominiert": "➖"}
 
 # --- UI: NAVIGATION REORGANISIEREN ---
@@ -3439,11 +3485,15 @@ tab_slugs = {
 slug_to_tab = {v: k for k, v in tab_slugs.items()}
 url_slug = st.query_params.get("tab", "uebersicht")
 default_tab = slug_to_tab.get(url_slug, "📊 Übersicht")
-# Nach dem Einloggen eines Spielers zuerst seine Startseite zeigen (ein direkter Link auf einen anderen Reiter bleibt gültig)
-if logged_in_player and not is_trainer and st.session_state.get("startseite_gezeigt_fuer") != str(logged_in_player["id"]):
-    st.session_state["startseite_gezeigt_fuer"] = str(logged_in_player["id"])
-    if url_slug == "uebersicht":
+# Bei jedem Einloggen eines Spielers (PIN oder „Angemeldet bleiben“) immer zuerst seine Startseite zeigen.
+# Danach kann er frei zwischen den Reitern wechseln. Nach dem Abmelden wird der Merker gelöscht.
+if logged_in_player and not is_trainer:
+    if st.session_state.get("startseite_gezeigt_fuer") != str(logged_in_player["id"]):
+        st.session_state["startseite_gezeigt_fuer"] = str(logged_in_player["id"])
         default_tab = "🏠 Mein Bereich"
+        st.session_state["nav_neu_aufbauen"] = st.session_state.get("nav_neu_aufbauen", 0) + 1
+else:
+    st.session_state.pop("startseite_gezeigt_fuer", None)
 
 if default_tab not in available_tabs: default_index = 0
 else: default_index = available_tabs.index(default_tab)
@@ -3462,7 +3512,8 @@ st.markdown(f"""
 """, unsafe_allow_html=True)
 
 with st.container(key="fca_nav"):
-    selected_tab = st.radio("Navigation", options=available_tabs, index=default_index, horizontal=True, label_visibility="collapsed")
+    selected_tab = st.radio("Navigation", options=available_tabs, index=default_index, horizontal=True, label_visibility="collapsed",
+                            key=f"fca_navigation_{st.session_state.get('nav_neu_aufbauen', 0)}_{len(available_tabs)}")
 neuer_slug = tab_slugs[selected_tab]
 
 if st.query_params.get("tab") != neuer_slug:
@@ -3542,11 +3593,51 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
 
     # Persönliche Zahlen
     st.markdown("#### 📊 Deine Saison")
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Beteiligung", f"{meine_stats['Beteiligung']} %")
-    k2.metric("Spiele", meine_stats["🏃‍♂️ Spiele"])
-    k3.metric("Tore", meine_stats["⚽ Tore"])
-    k4.metric("Vorlagen", meine_stats["🅰️ Vorlagen"])
+    tr_da, tr_ges, sp_da, sp_ges = teilnahme_nach_art(ich)
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Beteiligung gesamt", f"{meine_stats['Beteiligung']} %")
+    k2.metric("🏃‍♂️ Trainings", f"{tr_da} von {tr_ges}",
+              help=f"{round(tr_da / tr_ges * 100) if tr_ges else 0} % der Trainings seit deinem ersten Training")
+    k3.metric("⚽ Spiele", f"{sp_da} von {sp_ges}",
+              help=f"{round(sp_da / sp_ges * 100) if sp_ges else 0} % der Spiele seit deinem ersten Training")
+
+    # Serie, Siegerfotos und Formkurve
+    vergangene = vergangene_termine_sortiert(ich)
+    serie_aktuell, serie_laengste = anwesenheits_serie(vergangene)
+    siegerfotos = ich.get("winner_pics_count", 0) or 0
+    s1, s2 = st.columns(2)
+    s1.metric("🔥 Serie", f"{serie_aktuell} in Folge", help="Termine, bei denen du zuletzt ohne Unterbrechung dabei warst.")
+    s2.metric("📸 Siegerfotos", f"{siegerfotos}x")
+    st.caption(f"🏅 Deine längste Serie bisher: {serie_laengste} Termine in Folge")
+
+    if vergangene:
+        letzte = vergangene[-10:]
+        punkte_html = "".join(
+            f'<span title="{esc(normalisiere_datum(t.get("date")))} · {esc(t.get("type", "Training"))}" '
+            f'style="display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:50%; '
+            f'font-size:15px; background:{"#dcfce7" if t.get("present") else "#fee2e2"}; '
+            f'border:1px solid {"#86efac" if t.get("present") else "#fca5a5"};">{"✅" if t.get("present") else "❌"}</span>'
+            for t in letzte)
+        st.markdown("**📈 Deine Form (letzte Termine, rechts der neueste)**")
+        st.markdown(f'<div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">{punkte_html}</div>', unsafe_allow_html=True)
+
+    # Fortschritt zum nächsten Level und zum nächsten Meilenstein-Club
+    st.markdown("#### 🚀 Dein Weg nach oben")
+    level_ziel = naechste_stufe(punkte, LEVEL_STUFEN)
+    if level_ziel:
+        schwelle, name, start = level_ziel
+        st.progress(min(max((punkte - start) / (schwelle - start), 0.0), 1.0),
+                    text=f"Level: noch {schwelle - punkte} EP bis {name} ({punkte} von {schwelle} EP)")
+    else:
+        st.progress(1.0, text=f"Level: höchste Stufe erreicht, {LEVEL_STUFEN[-1][1]} ({punkte} EP) 👑")
+    quote = meine_stats["Beteiligung"]
+    club_ziel = naechste_stufe(quote, CLUB_STUFEN)
+    if club_ziel:
+        schwelle, name, start = club_ziel
+        st.progress(min(max((quote - start) / (schwelle - start), 0.0), 1.0),
+                    text=f"Meilenstein: noch {schwelle - quote} Prozentpunkte Beteiligung bis zum {name} ({quote} von {schwelle} %)")
+    else:
+        st.progress(1.0, text=f"Meilenstein: Du bist im {CLUB_STUFEN[-1][1]} ({quote} %) 🥇")
 
     # Weitere Termine
     if len(meine_termine) > 1:
@@ -6088,4 +6179,3 @@ if selected_tab == "🏆 Liga-Zentrale":
             )
     if not _widgets_vorhanden:
         st.info("Tabelle und Spielplan von fussball.de erscheinen hier, sobald die Widget-Codes eingetragen sind.")
-
