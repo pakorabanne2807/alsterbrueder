@@ -3594,10 +3594,9 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
     # Persönliche Zahlen
     st.markdown("#### 📊 Deine Saison")
     tr_da, tr_ges, sp_da, sp_ges = teilnahme_nach_art(ich)
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Beteiligung gesamt", f"{meine_stats['Beteiligung']} %")
-    k2.metric("🏃‍♂️ Trainings", f"{tr_da} von {tr_ges}",
-              help=f"{round(tr_da / tr_ges * 100) if tr_ges else 0} % der Trainings seit deinem ersten Training")
+    k2, k3 = st.columns(2)
+    k2.metric("🏃‍♂️ Trainingsbeteiligung", f"{round(tr_da / tr_ges * 100) if tr_ges else 0} %",
+              help=f"{tr_da} von {tr_ges} Trainings seit deinem ersten Training")
     k3.metric("⚽ Spiele", f"{sp_da} von {sp_ges}",
               help=f"{round(sp_da / sp_ges * 100) if sp_ges else 0} % der Spiele seit deinem ersten Training")
 
@@ -4927,7 +4926,7 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
             tr_spieler_daten = []
             
             if log_modus == "📅 Aus SpielerPlus-Import wählen":
-                st.caption("Die Anwesenheit basiert auf deinem SpielerPlus-Import. Hak einfach an, wer das Abschlussspiel gewonnen hat!")
+                st.caption("Die Anwesenheit kommt aus deinem SpielerPlus-Import und lässt sich hier korrigieren: Häkchen bei „Anwesend“ setzen oder entfernen und speichern.")
                 for p in nur_spieler:
                     tr_history = p.get("training", [])
                     sp_eintrag = next((t for t in tr_history if t.get("date") == selected_tr_date_str and str(t.get("type", "")).strip().lower() == "training"), None)
@@ -4939,6 +4938,7 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                         "ID": str(p["id"]),
                         "Name": p["name"],
                         "Anwesenheit Status": status_txt,
+                        "Anwesend ⚽": bool(war_anwesend),
                         "🏆 Siegerfoto-Team": False
                     })
                     
@@ -4953,7 +4953,8 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                     column_config={
                         "ID": None,
                         "Name": st.column_config.TextColumn("Spielername"),
-                        "Anwesenheit Status": st.column_config.TextColumn("Anwesenheit (SpielerPlus)"),
+                        "Anwesenheit Status": st.column_config.TextColumn("Bisher gespeichert"),
+                        "Anwesend ⚽": st.column_config.CheckboxColumn("Anwesend ⚽"),
                         "🏆 Siegerfoto-Team": st.column_config.CheckboxColumn("🏆 Siegerfoto?")
                     },
                     use_container_width=True
@@ -4990,7 +4991,10 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                     use_container_width=True
                 )
             
+            st.info("📸 Siegerfotos werden als Zähler gespeichert: Jedes Häkchen bei „Siegerfoto?“ zählt beim Speichern +1 Foto und +15 EP. "
+                    "Bereits eingetragene Siegerfotos bleiben erhalten. Wenn du nur die Anwesenheit korrigierst, lass die Siegerfoto-Häkchen leer, sonst wird doppelt gezählt.")
             if st.button("💾 Trainingseinheit speichern", type="primary", key="save_tr_log_btn"):
+                anwesenheit_geaendert = 0
                 for index, row in editiertes_tr_log.iterrows():
                     sp = next((x for x in st.session_state.data["players"] if str(x["id"]) == str(row["ID"])), None)
                     if sp:
@@ -5000,17 +5004,26 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                         is_winner = bool(row["🏆 Siegerfoto-Team"])
                         
                         if log_modus == "📅 Aus SpielerPlus-Import wählen":
-                            # Nur Notiz ergänzen, Anwesenheit stammt aus Import
+                            # Anwesenheit aus dem Import übernehmen, Korrekturen aus der Tabelle speichern
+                            is_anw = bool(row["Anwesend ⚽"])
                             bestehender_eintrag = next((t for t in sp["training"] if t.get("date") == selected_tr_date_str and str(t.get("type", "")).strip().lower() == "training"), None)
                             if bestehender_eintrag:
+                                if bool(bestehender_eintrag.get("present")) != is_anw:
+                                    anwesenheit_geaendert += 1
+                                bestehender_eintrag["present"] = is_anw
                                 bestehender_eintrag["note"] = tr_kommentar.strip()
-                            else:
-                                sp["training"].append({"date": selected_tr_date_str, "type": "training", "present": False, "note": tr_kommentar.strip()})
+                            elif is_anw:
+                                # Spieler ohne Import-Eintrag nur anlegen, wenn er als anwesend markiert wurde
+                                # (sonst würde ein neuer Abwesenheits-Eintrag seine Beteiligung verschlechtern)
+                                sp["training"].append({"date": selected_tr_date_str, "type": "training", "present": True, "note": tr_kommentar.strip()})
+                                anwesenheit_geaendert += 1
                         else:
                             # Manuelles Training: Anwesenheit direkt speichern
                             is_anw = bool(row["Anwesend ⚽"])
                             bestehender_eintrag = next((t for t in sp["training"] if t.get("date") == selected_tr_date_str and str(t.get("type", "")).strip().lower() == "training"), None)
                             if bestehender_eintrag:
+                                if bool(bestehender_eintrag.get("present")) != is_anw:
+                                    anwesenheit_geaendert += 1
                                 bestehender_eintrag["present"] = is_anw
                                 bestehender_eintrag["note"] = tr_kommentar.strip()
                             else:
@@ -5021,9 +5034,10 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                             sp["winner_pics_count"] = sp.get("winner_pics_count", 0) + 1
                             sp["points"] = sp.get("points", 0) + 15  # +15 EP für das Siegerfoto
                             
-                speichere_daten(st.session_state.data)
-                st.balloons()
-                st.success(f"🎉 Trainings-Notizen & Daten für den {selected_tr_date_str} erfolgreich gespeichert!")
+                berechne_statistiken.clear()
+                if speichere_daten(st.session_state.data):
+                    st.balloons()
+                    st.toast(f"🎉 Training vom {selected_tr_date_str} gespeichert" + (f" · Anwesenheit bei {anwesenheit_geaendert} Spieler(n) geändert" if anwesenheit_geaendert else ""))
                 st.rerun()
 
     with tab_match_log:
