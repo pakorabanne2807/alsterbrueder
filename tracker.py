@@ -480,7 +480,13 @@ def generiere_druck_html(einheits_titel, datum_str, phasen_liste):
     return html_content
 
 import sqlite3
-DB_FILE = "alsterbrueder_daten.db"
+# Datenbank und Backups liegen immer im Ordner von tracker.py, egal aus welchem Ordner die App gestartet wird.
+# Ausnahme: Gibt es dort noch keine Datenbank, aber im Startordner, wird die vorhandene weiter benutzt (kein leerer Neustart).
+APP_ORDNER = os.path.dirname(os.path.abspath(__file__))
+DB_FILE = os.path.join(APP_ORDNER, "alsterbrueder_daten.db")
+if not os.path.exists(DB_FILE) and os.path.exists("alsterbrueder_daten.db"):
+    DB_FILE = os.path.abspath("alsterbrueder_daten.db")
+BACKUP_ORDNER = os.path.join(os.path.dirname(DB_FILE), "backups")
 
 # --- SQLITE SETUP (KUGELSICHERER SPEICHER) ---
 def init_db():
@@ -1542,6 +1548,34 @@ def extract_json_array(text):
 # ==============================================================================
 # DYNAMISCHE KI-ABFRAGE (OFFLINE-SICHER)
 # ==============================================================================
+GEMINI_SONDERMODELLE = ("tts", "image", "embedding", "embed", "live", "audio", "vision", "computer-use",
+                        "robotics", "aqa", "learnlm", "gemma", "imagen", "veo", "thinking-exp", "native")
+
+def sortiere_gemini_modelle(modell_namen):
+    """Sortiert die Modelle, die Google für den Key anbietet: stabiles Flash zuerst, neueste Version zuerst.
+    Sprach-, Bild- und Spezialmodelle werden ausgelassen, weil sie keine Trainingspläne schreiben können."""
+    def version(name):
+        treffer = re.search(r"gemini-(\d+(?:\.\d+)?)", name)
+        return float(treffer.group(1)) if treffer else 0.0
+
+    def rang(name):
+        n = name.lower()
+        if "flash" in n and "lite" not in n:
+            familie = 0      # schnell und gut: erste Wahl
+        elif "flash-lite" in n:
+            familie = 1      # sehr schnell, etwas schwächer
+        elif "pro" in n:
+            familie = 2      # stark, aber langsamer und mit kleinerem Gratis-Limit
+        else:
+            familie = 3
+        vorschau = 1 if ("preview" in n or "exp" in n) else 0  # Vorschau-Modelle nur als Ersatz
+        alias = 0 if "latest" in n or not re.search(r"-\d{3}$|-\d{2}-\d{4}$", n) else 1  # Kurzname vor Datumsversion
+        return (vorschau, familie, -version(n), alias, n)
+
+    passende = [m for m in modell_namen
+                if "gemini" in m.lower() and not any(s in m.lower() for s in GEMINI_SONDERMODELLE)]
+    return sorted(passende, key=rang)
+
 def get_gemini_json_text(prompt, api_key):
   key = api_key.strip()
 
@@ -1552,12 +1586,14 @@ def get_gemini_json_text(prompt, api_key):
     raise Exception("📡 Du bist aktuell offline. Der KI-Planer benötigt eine Internetverbindung. Du kannst aber alle gespeicherten Übungen und Pläne offline nutzen!")
 
   # 2. Direkt bei Google abfragen, welche Modelle für deinen Key JETZT exakt existieren
-  list_url = f'https://generativelanguage.googleapis.com/v1beta/models?key={key}'
+  # Der Key wird im Header mitgeschickt (nicht in der Adresse), damit er nicht in Logs landet
+  key_header = {'x-goog-api-key': key}
+  list_url = 'https://generativelanguage.googleapis.com/v1beta/models'
   try:
-    res = requests.get(list_url, timeout=10)
+    res = requests.get(list_url, headers=key_header, params={'pageSize': 1000}, timeout=10)
     if res.status_code != 200:
-      list_url = f'https://generativelanguage.googleapis.com/v1/models?key={key}'
-      res = requests.get(list_url, timeout=10)
+      list_url = 'https://generativelanguage.googleapis.com/v1/models'
+      res = requests.get(list_url, headers=key_header, params={'pageSize': 1000}, timeout=10)
 
     if res.status_code != 200:
       raise Exception(f'API-Key abgelehnt (Status {res.status_code})')
@@ -1577,33 +1613,25 @@ def get_gemini_json_text(prompt, api_key):
   except Exception as e:
     raise Exception(f'Modell-Liste konnte nicht geladen werden: {e}')
 
-  # 2. Bevorzugte Reihenfolge festlegen (Schnelle Flash-Modelle zuerst)
-  preferred_order = [
-      'models/gemini-2.0-flash',
-      'models/gemini-2.5-flash',
-      'models/gemini-1.5-flash',
-      'models/gemini-1.5-pro',
-  ]
-  sorted_models = sorted(
-      available_models,
-      key=lambda m: (
-          preferred_order.index(m) if m in preferred_order else 99
-      ),
-  )
+  # 2. Reihenfolge: Google schaltet alte Modelle regelmäßig ab, deshalb keine feste Liste,
+  #    sondern die Modelle, die der Key gerade anbietet, nach Eignung sortieren
+  sorted_models = sortiere_gemini_modelle(available_models)
+  if not sorted_models:
+    raise Exception('Kein passendes Gemini-Textmodell für diesen API-Key gefunden.')
 
   api_version = 'v1beta' if 'v1beta' in list_url else 'v1'
   last_err = ''
 
   # 3. Schleife NUR durch die Modelle, die Google wirklich für dich gelistet hat
   for model_name in sorted_models:
-    url = f'https://generativelanguage.googleapis.com/{api_version}/{model_name}:generateContent?key={key}'
+    url = f'https://generativelanguage.googleapis.com/{api_version}/{model_name}:generateContent'
     payload = {
         'contents': [{'parts': [{'text': prompt}]}],
         'generationConfig': {'responseMimeType': 'application/json'},
     }
 
     try:
-      response = requests.post(url, json=payload, timeout=25)
+      response = requests.post(url, json=payload, headers=key_header, timeout=25)
 
       if response.status_code == 200:
         res_data = response.json()
@@ -2174,6 +2202,7 @@ def pruefe_pin(gespeichert, eingabe):
 # --- CLOUD-SPEICHERUNG PLATZSPAREND (JSONBin Free-Plan: max. 100 KB) ---
 # Für die Cloud werden leere Standardfelder weggelassen und ohne Leerzeichen gespeichert.
 # Beim Laden ergänzt lade_daten() diese Felder automatisch wieder; es gehen keine Daten verloren.
+JSONBIN_LIMIT_KB = 100      # Größenlimit je Speicherplatz im JSONBin Free-Plan
 CLOUD_KOMPRIMIEREN = True    # True = zusätzlich gepackt speichern (ca. 90 % kleiner), von Pascal am 17.12.2026 freigegeben
 LEERE_SPIELER_FELDER = {"video_url": "", "video_notes": "", "completed_challenges": [], "solved_quizzes": [], "pin": "", "videos": []}
 
@@ -2696,16 +2725,15 @@ def speichere_daten(data):
         conn.commit()
         conn.close()
         
-        if not os.path.exists("backups"):
-            os.makedirs("backups")
+        os.makedirs(BACKUP_ORDNER, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_path = os.path.join("backups", f"alsterbrueder_backup_{timestamp}.json")
+        backup_path = os.path.join(BACKUP_ORDNER, f"alsterbrueder_backup_{timestamp}.json")
         with open(backup_path, "w", encoding="utf-8") as f:
             f.write(payload_str)
         # Nur die letzten 30 Sicherungen behalten
-        alte_backups = sorted(f for f in os.listdir("backups") if f.startswith("alsterbrueder_backup_") and f.endswith(".json"))
+        alte_backups = sorted(f for f in os.listdir(BACKUP_ORDNER) if f.startswith("alsterbrueder_backup_") and f.endswith(".json"))
         for datei in alte_backups[:-30]:
-            os.remove(os.path.join("backups", datei))
+            os.remove(os.path.join(BACKUP_ORDNER, datei))
             
     except Exception as e:
         st.error(f"❌ lokaler Speicherfehler (SQLite): {e}")
@@ -2941,6 +2969,16 @@ with st.sidebar:
     
     if is_trainer:
         st.success("👨‍🍳 Trainer-Modus aktiv")
+        # Warnung, bevor die Cloud voll ist (JSONBin Free-Plan: 100 KB je Speicherplatz)
+        if get_secret_value("JSONBIN_KEY", "") and get_secret_value("JSONBIN_ID", ""):
+            _cloud_kb, _ = groessen_uebersicht(st.session_state.data)
+            _cloud_prozent = _cloud_kb / JSONBIN_LIMIT_KB * 100
+            if _cloud_prozent >= 95:
+                st.error(f"☁️ Cloud fast voll: {_cloud_kb:.0f} von {JSONBIN_LIMIT_KB} KB ({_cloud_prozent:.0f} %). "
+                         "Bald schlägt das Speichern fehl. Alte Daten sollten ausgelagert oder ein größerer Plan gewählt werden.")
+            elif _cloud_prozent >= 80:
+                st.warning(f"☁️ Cloud zu {_cloud_prozent:.0f} % voll ({_cloud_kb:.0f} von {JSONBIN_LIMIT_KB} KB). "
+                           "Noch kein Problem, aber bitte im Blick behalten.")
         with st.expander("⚙️ Erweitere API & Cloud Einstellungen", expanded=False):
                 gemini_key_input = st.text_input(
                     "🔑 Gemini API Key (Manuelle Eingabe):", 
@@ -2987,7 +3025,8 @@ with st.sidebar:
                         st.warning(f"🟡 Fehler (Code: {bin_status})")
                     _groesse_kb, _bereiche = groessen_uebersicht(st.session_state.data)
                     _top = ", ".join(f"{k}: {v:.0f} KB" for k, v in sorted(_bereiche.items(), key=lambda x: -x[1])[:3])
-                    st.caption(f"📦 Cloud-Datengröße: {_groesse_kb:.0f} KB von 100 KB (Free-Plan). Größte Bereiche: {_top}")
+                    st.progress(min(_groesse_kb / JSONBIN_LIMIT_KB, 1.0))
+                    st.caption(f"📦 Cloud-Datengröße: {_groesse_kb:.0f} KB von {JSONBIN_LIMIT_KB} KB (Free-Plan). Größte Bereiche: {_top}")
                 else:
                     st.warning("⚪ Lokaler Speicher aktiv (Nur temporär sicher!)")
     else:
@@ -3268,15 +3307,130 @@ if nur_spieler:
     if _auto_anzahl and speichere_daten(st.session_state.data) and is_trainer:
         st.toast(f"📥 Anwesenheit für {_auto_anzahl} vergangene(n) Termin(e) automatisch übernommen")
 
+# --- SPIELER-STARTSEITE: NÄCHSTE TERMINE, ABSAGE-COUNTDOWN UND ANTWORT-KNÖPFE ---
+COUNTDOWN_AB_STUNDEN = 24  # Live-Countdown erscheint ab 24 Stunden vor der Absagefrist
+
+def kommende_termine_fuer_spieler(spieler_id, anzahl=4):
+    """Die nächsten Termine, für die der Spieler eingeplant ist (noch nicht begonnen)."""
+    jetzt = jetzt_hamburg()
+    liste = []
+    for t in st.session_state.data.get("termine", []):
+        beginn = termin_beginn(t)
+        if beginn and beginn > jetzt and spieler_status(t, spieler_id) != "nicht_nominiert":
+            liste.append(t)
+    liste.sort(key=lambda t: termin_beginn(t))
+    return liste[:anzahl]
+
+def dauer_text(sekunden):
+    """z. B. '2 Tage 5 Std.' oder '3 Std. 20 Min.'"""
+    sekunden = max(int(sekunden), 0)
+    tage, rest = divmod(sekunden, 86400)
+    stunden, rest = divmod(rest, 3600)
+    minuten = rest // 60
+    if tage:
+        return f"{tage} {'Tag' if tage == 1 else 'Tage'} {stunden} Std."
+    if stunden:
+        return f"{stunden} Std. {minuten} Min."
+    return f"{minuten} Min."
+
+def zeige_absage_countdown(termin):
+    """Zeigt, wie lange noch zu- oder abgesagt werden kann. Ab 24 Stunden vor der Frist als laufende Uhr."""
+    if termin.get("ausgefallen"):
+        return
+    frist = termin_frist(termin)
+    if not frist:
+        return
+    rest_sekunden = int((frist - jetzt_hamburg()).total_seconds())
+    if rest_sekunden <= 0:
+        st.caption(f"🔒 Die Frist für Zu- und Absagen ist abgelaufen ({frist_text(termin)}). Änderungen bitte direkt beim Trainer melden.")
+        return
+    if rest_sekunden > COUNTDOWN_AB_STUNDEN * 3600:
+        st.markdown(f"⏰ Zu-/Absage möglich bis **{esc(frist_text(termin))}** · noch {dauer_text(rest_sekunden)}")
+        return
+    # Laufender Countdown: Die Restzeit wird auf dem Server berechnet und im Browser heruntergezählt
+    # (so stimmt die Anzeige auch, wenn das Handy eine andere Zeitzone eingestellt hat)
+    dringend = rest_sekunden <= 3 * 3600
+    farbe = "#b91c1c" if dringend else "#b45309"
+    hintergrund = "#fef2f2" if dringend else "#fffbeb"
+    rand = "#fecaca" if dringend else "#fde68a"
+    zeige_html(f"""
+<div style="font-family: sans-serif; background:{hintergrund}; border:1px solid {rand}; border-radius:14px;
+            padding:12px 16px; display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+  <div style="font-size:28px;">⏳</div>
+  <div style="flex:1; min-width:180px;">
+    <div style="font-size:13px; color:#475569;">Noch Zeit zum Zu- oder Absagen (bis {esc(frist_text(termin))})</div>
+    <div id="fca_uhr" style="font-size:30px; font-weight:800; color:{farbe}; letter-spacing:1px; font-variant-numeric: tabular-nums;">--:--:--</div>
+  </div>
+</div>
+<script>
+  let rest = {rest_sekunden};
+  const uhr = document.getElementById("fca_uhr");
+  function zeichne() {{
+    if (rest <= 0) {{ uhr.textContent = "Frist abgelaufen"; return; }}
+    const h = Math.floor(rest / 3600), m = Math.floor((rest % 3600) / 60), s = rest % 60;
+    uhr.textContent = String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+    rest -= 1;
+  }}
+  zeichne();
+  setInterval(zeichne, 1000);
+</script>
+""", height=96)
+
+def zeige_termin_details(t):
+    details = []
+    if t.get("treffen"): details.append(f"Treffen {t['treffen']} Uhr")
+    if t.get("beginn") and t.get("ende"): details.append(f"{t['beginn']}–{t['ende']} Uhr")
+    if t.get("ort"): details.append(f"📍 {t['ort']}")
+    if details: st.caption(" · ".join(details))
+    if t.get("notiz"): st.caption(f"📝 {t['notiz']}")
+
+def zeige_antwort_bereich(t, spieler_id, prefix):
+    """Status des Spielers und Knöpfe Dabei / Vielleicht / Absagen (für Termine-Reiter und Startseite)."""
+    sid = str(spieler_id)
+    status = spieler_status(t, sid)
+    kommentar_alt = spieler_kommentar(t, sid)
+    status_saetze = {"zu": "✅ Du bist dabei", "vielleicht": "🤔 Du hast „vielleicht“ angegeben", "ab": "❌ Du hast abgesagt"}
+    if status == "nicht_nominiert":
+        st.write("➖ Für diesen Termin bist du nicht eingeplant.")
+    elif status == "unentschuldigt":
+        st.write("🚫 Für diesen Termin bist du als unentschuldigt eingetragen.")
+    else:
+        st.write(status_saetze[status] + (f" · 💬 „{kommentar_alt}“" if kommentar_alt else "") + ".")
+        if frist_abgelaufen(t):
+            st.caption(f"Die Frist für Zu- und Absagen ist abgelaufen ({frist_text(t)}). Änderungen bitte direkt beim Trainer melden.")
+        else:
+            kommentar = st.text_input("Grund (Pflicht bei Vielleicht und Absage) · Kommentar (optional bei Zusage)", value=kommentar_alt, key=f"{prefix}_grund_{t['id']}",
+                                      placeholder="z. B. krank, Familienfeier oder: komme 10 Min. später")
+            b_zu, b_viel, b_ab = st.columns(3)
+            neue_wahl = None
+            if b_zu.button("✅ Dabei", key=f"{prefix}_zu_{t['id']}", use_container_width=True, type="primary" if status == "zu" else "secondary"):
+                neue_wahl = "zu"
+            if b_viel.button("🤔 Vielleicht", key=f"{prefix}_vl_{t['id']}", use_container_width=True, type="primary" if status == "vielleicht" else "secondary"):
+                neue_wahl = "vielleicht"
+            if b_ab.button("❌ Absagen", key=f"{prefix}_ab_{t['id']}", use_container_width=True, type="primary" if status == "ab" else "secondary"):
+                neue_wahl = "ab"
+            if neue_wahl in ("vielleicht", "ab") and not kommentar.strip():
+                st.error("Bitte gib bei „Vielleicht“ und „Absagen“ den Grund an.")
+            elif neue_wahl:
+                fuehre_termin_antworten_zusammen(st.session_state.data)
+                setze_antwort(t, sid, neue_wahl, kommentar)
+                if speichere_daten(st.session_state.data):
+                    st.toast({"zu": "✅ Zusage gespeichert", "vielleicht": "🤔 „Vielleicht“ gespeichert", "ab": "❌ Absage gespeichert"}[neue_wahl])
+                st.rerun()
+            st.caption("Der markierte Knopf ist deine aktuelle Antwort. Einen geänderten Grund oder Kommentar speicherst du mit einem Klick auf deine Antwort.")
+
+STATUS_SYMBOL = {"zu": "✅", "vielleicht": "🤔", "ab": "❌", "unentschuldigt": "🚫", "nicht_nominiert": "➖"}
+
 # --- UI: NAVIGATION REORGANISIEREN ---
 available_tabs = ["📊 Übersicht", "📅 Termine", "📜 Team-DNA", "📐 Standards", "🔍 Spieler-Profile", "📖 Spielübersicht", "🎮 Challenge & Quiz"]
 
+if logged_in_player and not is_trainer: available_tabs.insert(0, "🏠 Mein Bereich")
 if logged_in_player or is_trainer: available_tabs += ["🎥 Videoanalyse"]
 if is_trainer: available_tabs += ["🏃‍♂️ Kader", "⚽ Spiel loggen", "🤖 KI Twin-Teams", "📥 Import (SpielerPlus)", "📋 Trainingsplaner"]
 available_tabs += ["🏆 Liga-Zentrale"]
 
 tab_slugs = {
-    "📊 Übersicht": "uebersicht", "📅 Termine": "termine", "📜 Team-DNA": "dna", "📐 Standards": "standards", "🔍 Spieler-Profile": "profile", 
+    "🏠 Mein Bereich": "start", "📊 Übersicht": "uebersicht", "📅 Termine": "termine", "📜 Team-DNA": "dna", "📐 Standards": "standards", "🔍 Spieler-Profile": "profile", 
     "📖 Spielübersicht": "spieluebersicht", "🎮 Challenge & Quiz": "challenge", "🎥 Videoanalyse": "video", 
     "🏃‍♂️ Kader": "kader", "⚽ Spiel loggen": "spiel-loggen", "🤖 KI Twin-Teams": "ki-teams", 
     "📥 Import (SpielerPlus)": "import", "📋 Trainingsplaner": "planer", "🏆 Liga-Zentrale": "liga"
@@ -3284,6 +3438,11 @@ tab_slugs = {
 slug_to_tab = {v: k for k, v in tab_slugs.items()}
 url_slug = st.query_params.get("tab", "uebersicht")
 default_tab = slug_to_tab.get(url_slug, "📊 Übersicht")
+# Nach dem Einloggen eines Spielers zuerst seine Startseite zeigen (ein direkter Link auf einen anderen Reiter bleibt gültig)
+if logged_in_player and not is_trainer and st.session_state.get("startseite_gezeigt_fuer") != str(logged_in_player["id"]):
+    st.session_state["startseite_gezeigt_fuer"] = str(logged_in_player["id"])
+    if url_slug == "uebersicht":
+        default_tab = "🏠 Mein Bereich"
 
 if default_tab not in available_tabs: default_index = 0
 else: default_index = available_tabs.index(default_tab)
@@ -3310,6 +3469,105 @@ if st.query_params.get("tab") != neuer_slug:
     st.rerun()
 
 st.write("")
+
+# --- TAB 0: MEIN BEREICH (Startseite für angemeldete Spieler) ---
+if selected_tab == "🏠 Mein Bereich" and logged_in_player:
+    ich = logged_in_player
+    sid = str(ich["id"])
+    fuehre_termin_antworten_zusammen(st.session_state.data)
+    meine_stats = berechne_statistiken(ich)
+    vorname = str(ich.get("name", "")).split(" ")[0] or "Alsterbruder"
+    punkte = ich.get("points", 0) or 0
+    stunde = jetzt_hamburg().hour
+    gruss = "Guten Morgen" if stunde < 11 else ("Hallo" if stunde < 18 else "Guten Abend")
+    nr_text = f"#{meine_stats['Nr.']}" if meine_stats["Nr."] is not None else "⚽"
+
+    st.markdown(f"""
+<style>
+  .fca-hero {{ display:flex; align-items:center; gap:18px; padding:20px 22px; border-radius:18px; margin-bottom:14px;
+              background: radial-gradient(circle at 85% 20%, rgba(250,204,21,0.35) 0, rgba(250,204,21,0) 45%),
+                          linear-gradient(135deg, #0f1f4d 0%, #1e3a8a 70%); color:#fff; }}
+  .fca-hero-nr {{ width:72px; height:72px; border-radius:18px; background:#facc15; color:#0f1f4d; flex-shrink:0;
+                 display:flex; align-items:center; justify-content:center; font-size:28px; font-weight:900; }}
+  .fca-hero-gruss {{ font-size:1.5rem; font-weight:800; line-height:1.2; }}
+  .fca-hero-info {{ opacity:0.85; font-size:0.92rem; margin-top:2px; }}
+  .fca-hero-chips {{ display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }}
+  .fca-chip {{ background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.25); border-radius:999px;
+              padding:2px 10px; font-size:0.8rem; }}
+  @media (max-width: 640px) {{ .fca-hero {{ padding:16px; }} .fca-hero-nr {{ width:56px; height:56px; font-size:22px; }}
+                              .fca-hero-gruss {{ font-size:1.2rem; }} }}
+</style>
+<div class="fca-hero">
+  <div class="fca-hero-nr">{esc(nr_text)}</div>
+  <div>
+    <div class="fca-hero-gruss">{gruss}, {esc(vorname)}! 👋</div>
+    <div class="fca-hero-info">{esc(meine_stats['Positionen'])} · FC Alsterbrüder U13</div>
+    <div class="fca-hero-chips">
+      <span class="fca-chip">{esc(berechne_level(punkte))} · {esc(punkte)} EP</span>
+      {f'<span class="fca-chip">{esc(meine_stats["Meilenstein"])}</span>' if meine_stats["Meilenstein"] != "-" else ""}
+      {"".join(f'<span class="fca-chip">{esc(b)}</span>' for b in meine_stats["Badges"])}
+    </div>
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
+    meine_termine = kommende_termine_fuer_spieler(sid, anzahl=4)
+
+    # Nächster Termin mit Countdown und Antwort-Knöpfen
+    st.markdown("#### 📅 Dein nächster Termin")
+    if not meine_termine:
+        st.info("Gerade ist kein Termin für dich eingetragen. Schau später wieder rein.")
+    else:
+        naechster = meine_termine[0]
+        with st.container(border=True):
+            if naechster.get("ausgefallen"):
+                st.markdown(f"~~{termin_kurztext(naechster)}~~ · **❌ Fällt aus**")
+            else:
+                beginn = termin_beginn(naechster)
+                bis_beginn = (beginn - jetzt_hamburg()).total_seconds() if beginn else 0
+                st.markdown(f"**{termin_kurztext(naechster)}**")
+                st.caption(f"Beginnt in {dauer_text(bis_beginn)}")
+            zeige_termin_details(naechster)
+            if not naechster.get("ausgefallen"):
+                zeige_absage_countdown(naechster)
+                zeige_antwort_bereich(naechster, sid, "start")
+
+    # Persönliche Zahlen
+    st.markdown("#### 📊 Deine Saison")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Beteiligung", f"{meine_stats['Beteiligung']} %")
+    k2.metric("Spiele", meine_stats["🏃‍♂️ Spiele"])
+    k3.metric("Tore", meine_stats["⚽ Tore"])
+    k4.metric("Vorlagen", meine_stats["🅰️ Vorlagen"])
+
+    # Weitere Termine
+    if len(meine_termine) > 1:
+        st.markdown("#### 🗓️ Danach")
+        for t in meine_termine[1:]:
+            if t.get("ausgefallen"):
+                zeile = f"❌ ~~{termin_kurztext(t)}~~ · fällt aus"
+            else:
+                zeile = f"{STATUS_SYMBOL.get(spieler_status(t, sid), '✅')} {termin_kurztext(t)}"
+                if not frist_abgelaufen(t):
+                    zeile += f" · Absage bis {frist_text(t)}"
+            st.markdown(zeile)
+        st.caption("Alle Termine und Absagen findest du im Reiter „📅 Termine“.")
+
+    # Offene Challenges und Quizfragen
+    aktive_ch = [c for c in st.session_state.data.get("challenge_pool", [])
+                 if c.get("id") in st.session_state.data.get("active_challenge_ids", [])]
+    erledigt_ch = ich.get("completed_challenges", [])
+    offene_ch = [c for c in aktive_ch if f"ch_id_{c.get('id')}" not in erledigt_ch]
+    vorhandene_q = {q.get("id") for q in st.session_state.data.get("quiz_pool", [])}
+    aktive_q = [q for q in st.session_state.data.get("active_quiz_ids", []) if q in vorhandene_q]
+    offene_q = [q for q in aktive_q if q not in ich.get("solved_quizzes", [])]
+    if offene_ch or offene_q:
+        st.markdown("#### 🎮 Für dich offen")
+        for c in offene_ch:
+            st.markdown(f"⚡ **{esc(c.get('title', 'Challenge'))}**")
+        if offene_q:
+            st.markdown(f"🧩 {len(offene_q)} {'Quizfrage' if len(offene_q) == 1 else 'Quizfragen'} warten auf dich")
+        st.caption("Zu finden im Reiter „🎮 Challenge & Quiz“. Jede gelöste Aufgabe bringt EP.")
 
 # --- TAB 1: ÜBERSICHT ---
 if selected_tab == "📊 Übersicht":
@@ -3719,6 +3977,23 @@ if selected_tab == "🔍 Spieler-Profile":
         
         p = next(x for x in nur_spieler if x["name"] == selected_player_name)
         stats = berechne_statistiken(p)
+
+        # Nächster Termin dieses Spielers mit Absagefrist
+        _profil_termine = kommende_termine_fuer_spieler(p["id"], anzahl=1)
+        with st.container(border=True):
+            if _profil_termine:
+                _pt = _profil_termine[0]
+                _pt_status = spieler_status(_pt, p["id"])
+                _status_text = {"zu": "dabei", "vielleicht": "vielleicht", "ab": "abgesagt", "unentschuldigt": "unentschuldigt"}.get(_pt_status, "")
+                if _pt.get("ausgefallen"):
+                    st.markdown(f"📅 **Nächster Termin:** ~~{termin_kurztext(_pt)}~~ · ❌ fällt aus")
+                else:
+                    st.markdown(f"📅 **Nächster Termin:** {termin_kurztext(_pt)} · {STATUS_SYMBOL.get(_pt_status, '')} {_status_text}")
+                    zeige_absage_countdown(_pt)
+                    if logged_in_player and str(logged_in_player["id"]) == str(p["id"]) and not is_trainer:
+                        st.caption("Zu- oder absagen kannst du auf deiner Startseite „🏠 Mein Bereich“ oder im Reiter „📅 Termine“.")
+            else:
+                st.markdown("📅 **Nächster Termin:** keiner eingetragen")
 
         # Nachvollziehbarkeit: welche Termine fließen in die Beteiligung ein?
         with st.expander("🔎 Wie wird die Beteiligung berechnet?"):
@@ -5512,38 +5787,7 @@ if selected_tab == "📅 Termine":
                     st.caption(f"✅ {z['zu']} dabei · 🤔 {z['vielleicht']} vielleicht · ❌ {z['ab']} abgesagt" + (f" · {z['nicht_nominiert']} nicht nominiert" if is_trainer and z["nicht_nominiert"] else ""))
 
                     if logged_in_player and not is_trainer:
-                        sid = str(logged_in_player["id"])
-                        status = spieler_status(t, sid)
-                        kommentar_alt = spieler_kommentar(t, sid)
-                        status_saetze = {"zu": "✅ Du bist dabei", "vielleicht": "🤔 Du hast „vielleicht“ angegeben", "ab": "❌ Du hast abgesagt"}
-                        if status == "nicht_nominiert":
-                            st.write("➖ Für diesen Termin bist du nicht eingeplant.")
-                        elif status == "unentschuldigt":
-                            st.write("🚫 Für diesen Termin bist du als unentschuldigt eingetragen.")
-                        else:
-                            st.write(status_saetze[status] + (f" · 💬 „{kommentar_alt}“" if kommentar_alt else "") + ".")
-                            if frist_abgelaufen(t):
-                                st.caption(f"Die Frist für Zu- und Absagen ist abgelaufen ({frist_text(t)}). Änderungen bitte direkt beim Trainer melden.")
-                            else:
-                                kommentar = st.text_input("Grund (Pflicht bei Vielleicht und Absage) · Kommentar (optional bei Zusage)", value=kommentar_alt, key=f"trm_grund_{t['id']}",
-                                                          placeholder="z. B. krank, Familienfeier oder: komme 10 Min. später")
-                                b_zu, b_viel, b_ab = st.columns(3)
-                                neue_wahl = None
-                                if b_zu.button("✅ Dabei", key=f"trm_zu_{t['id']}", use_container_width=True, type="primary" if status == "zu" else "secondary"):
-                                    neue_wahl = "zu"
-                                if b_viel.button("🤔 Vielleicht", key=f"trm_vl_{t['id']}", use_container_width=True, type="primary" if status == "vielleicht" else "secondary"):
-                                    neue_wahl = "vielleicht"
-                                if b_ab.button("❌ Absagen", key=f"trm_ab_{t['id']}", use_container_width=True, type="primary" if status == "ab" else "secondary"):
-                                    neue_wahl = "ab"
-                                if neue_wahl in ("vielleicht", "ab") and not kommentar.strip():
-                                    st.error("Bitte gib bei „Vielleicht“ und „Absagen“ den Grund an.")
-                                elif neue_wahl:
-                                    fuehre_termin_antworten_zusammen(st.session_state.data)
-                                    setze_antwort(t, sid, neue_wahl, kommentar)
-                                    if speichere_daten(st.session_state.data):
-                                        st.toast({"zu": "✅ Zusage gespeichert", "vielleicht": "🤔 „Vielleicht“ gespeichert", "ab": "❌ Absage gespeichert"}[neue_wahl])
-                                    st.rerun()
-                                st.caption("Der markierte Knopf ist deine aktuelle Antwort. Einen geänderten Grund oder Kommentar speicherst du mit einem Klick auf deine Antwort.")
+                        zeige_antwort_bereich(t, logged_in_player["id"], "trm")
 
         # Kalenderexport (.ics) – Spieler bekommen nur die Termine, für die sie eingeplant sind
         st.divider()
