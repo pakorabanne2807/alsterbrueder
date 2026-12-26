@@ -3354,6 +3354,7 @@ def zeige_absage_countdown(termin):
     hintergrund = "#fef2f2" if dringend else "#fffbeb"
     rand = "#fecaca" if dringend else "#fde68a"
     zeige_html(f"""
+<style>html, body {{ margin:0; padding:0; overflow:hidden; }}</style>
 <div style="font-family: sans-serif; background:{hintergrund}; border:1px solid {rand}; border-radius:14px;
             padding:12px 16px; display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
   <div style="font-size:28px;">⏳</div>
@@ -3374,7 +3375,7 @@ def zeige_absage_countdown(termin):
   zeichne();
   setInterval(zeichne, 1000);
 </script>
-""", height=96)
+""", height=112)
 
 def zeige_termin_details(t):
     details = []
@@ -3482,6 +3483,21 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
     gruss = "Guten Morgen" if stunde < 11 else ("Hallo" if stunde < 18 else "Guten Abend")
     nr_text = f"#{meine_stats['Nr.']}" if meine_stats["Nr."] is not None else "⚽"
 
+    _chips = [f"{berechne_level(punkte)} · {punkte} EP"]
+    if meine_stats["Meilenstein"] != "-":
+        _chips.append(meine_stats["Meilenstein"])
+    _chips += meine_stats["Badges"]
+    chips_html = "".join(f'<span class="fca-chip">{esc(c)}</span>' for c in _chips)
+    held_html = (
+        '<div class="fca-hero">'
+        f'<div class="fca-hero-nr">{esc(nr_text)}</div>'
+        '<div class="fca-hero-text">'
+        f'<div class="fca-hero-gruss">{gruss}, {esc(vorname)}! 👋</div>'
+        f'<div class="fca-hero-info">{esc(meine_stats["Positionen"])} · FC Alsterbrüder U13</div>'
+        f'<div class="fca-hero-chips">{chips_html}</div>'
+        '</div></div>'
+    )
+
     st.markdown(f"""
 <style>
   .fca-hero {{ display:flex; align-items:center; gap:18px; padding:20px 22px; border-radius:18px; margin-bottom:14px;
@@ -3491,24 +3507,16 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
                  display:flex; align-items:center; justify-content:center; font-size:28px; font-weight:900; }}
   .fca-hero-gruss {{ font-size:1.5rem; font-weight:800; line-height:1.2; }}
   .fca-hero-info {{ opacity:0.85; font-size:0.92rem; margin-top:2px; }}
-  .fca-hero-chips {{ display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }}
-  .fca-chip {{ background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.25); border-radius:999px;
-              padding:2px 10px; font-size:0.8rem; }}
+  .fca-hero-text {{ display:flex; flex-direction:column; justify-content:center; min-width:0; }}
+  .fca-hero-gruss, .fca-hero-info {{ margin:0; }}
+  .fca-hero-chips {{ display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:10px; }}
+  .fca-chip {{ display:inline-flex; align-items:center; height:26px; line-height:1; white-space:nowrap;
+              background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.25); border-radius:999px;
+              padding:0 12px; font-size:0.8rem; font-weight:600; color:#fff; }}
   @media (max-width: 640px) {{ .fca-hero {{ padding:16px; }} .fca-hero-nr {{ width:56px; height:56px; font-size:22px; }}
                               .fca-hero-gruss {{ font-size:1.2rem; }} }}
 </style>
-<div class="fca-hero">
-  <div class="fca-hero-nr">{esc(nr_text)}</div>
-  <div>
-    <div class="fca-hero-gruss">{gruss}, {esc(vorname)}! 👋</div>
-    <div class="fca-hero-info">{esc(meine_stats['Positionen'])} · FC Alsterbrüder U13</div>
-    <div class="fca-hero-chips">
-      <span class="fca-chip">{esc(berechne_level(punkte))} · {esc(punkte)} EP</span>
-      {f'<span class="fca-chip">{esc(meine_stats["Meilenstein"])}</span>' if meine_stats["Meilenstein"] != "-" else ""}
-      {"".join(f'<span class="fca-chip">{esc(b)}</span>' for b in meine_stats["Badges"])}
-    </div>
-  </div>
-</div>
+{held_html}
 """, unsafe_allow_html=True)
 
     meine_termine = kommende_termine_fuer_spieler(sid, anzahl=4)
@@ -6080,3 +6088,4 @@ if selected_tab == "🏆 Liga-Zentrale":
             )
     if not _widgets_vorhanden:
         st.info("Tabelle und Spielplan von fussball.de erscheinen hier, sobald die Widget-Codes eingetragen sind.")
+
