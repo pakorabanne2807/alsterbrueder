@@ -3319,6 +3319,158 @@ if nur_spieler:
     if _auto_anzahl and speichere_daten(st.session_state.data) and is_trainer:
         st.toast(f"📥 Anwesenheit für {_auto_anzahl} vergangene(n) Termin(e) automatisch übernommen")
 
+# --- FUT-KARTE (gemeinsam für Profil und Startseite) ---
+def berechne_fut_karte(p, stats):
+    """FUT-Karte und Radar-Werte eines Spielers (für Spieler-Profile und Spieler-Startseite)."""
+    # --- GAUSS/GLÄTTUNG: SCHWELLENWERTE FÜR SAISONSTART & HIGHSCORES ---
+    # 1. Ausbalanciertere Profil-Vorlagen (Nebenstats bleiben in den 40er/50er Rängen)
+    POS_PROFILE = {
+        "TW":   {"PAC": 0.85, "SHO": 0.80, "PAS": 0.70, "DRI": 0.88, "DEF": 0.45, "PHY": 0.82}, # Mapped to DIV, HAN, KIC, REF, SPD, POS
+        "IV":   {"PAC": 0.62, "SHO": 0.48, "PAS": 0.60, "DRI": 0.55, "DEF": 0.88, "PHY": 0.85},
+        "LIV":  {"PAC": 0.62, "SHO": 0.48, "PAS": 0.60, "DRI": 0.55, "DEF": 0.88, "PHY": 0.85},
+        "RIV":  {"PAC": 0.62, "SHO": 0.48, "PAS": 0.60, "DRI": 0.55, "DEF": 0.88, "PHY": 0.85},
+        "LV":   {"PAC": 0.80, "SHO": 0.50, "PAS": 0.68, "DRI": 0.68, "DEF": 0.78, "PHY": 0.78},
+        "RV":   {"PAC": 0.80, "SHO": 0.50, "PAS": 0.68, "DRI": 0.68, "DEF": 0.78, "PHY": 0.78},
+        "ZDM":  {"PAC": 0.65, "SHO": 0.52, "PAS": 0.75, "DRI": 0.68, "DEF": 0.82, "PHY": 0.80},
+        "LZDM": {"PAC": 0.65, "SHO": 0.52, "PAS": 0.75, "DRI": 0.68, "DEF": 0.82, "PHY": 0.80},
+        "RZDM": {"PAC": 0.65, "SHO": 0.52, "PAS": 0.75, "DRI": 0.68, "DEF": 0.82, "PHY": 0.80},
+        "ZM":   {"PAC": 0.70, "SHO": 0.62, "PAS": 0.82, "DRI": 0.74, "DEF": 0.68, "PHY": 0.74},
+        "LZM":  {"PAC": 0.70, "SHO": 0.62, "PAS": 0.82, "DRI": 0.74, "DEF": 0.68, "PHY": 0.74},
+        "RZM":  {"PAC": 0.70, "SHO": 0.62, "PAS": 0.82, "DRI": 0.74, "DEF": 0.68, "PHY": 0.74},
+        "ZOM":  {"PAC": 0.74, "SHO": 0.72, "PAS": 0.82, "DRI": 0.82, "DEF": 0.52, "PHY": 0.64},
+        "LZOM": {"PAC": 0.74, "SHO": 0.72, "PAS": 0.82, "DRI": 0.82, "DEF": 0.52, "PHY": 0.64},
+        "RZOM": {"PAC": 0.74, "SHO": 0.72, "PAS": 0.82, "DRI": 0.82, "DEF": 0.52, "PHY": 0.64},
+        "LM":   {"PAC": 0.82, "SHO": 0.64, "PAS": 0.74, "DRI": 0.80, "DEF": 0.52, "PHY": 0.68},
+        "RM":   {"PAC": 0.82, "SHO": 0.64, "PAS": 0.74, "DRI": 0.80, "DEF": 0.52, "PHY": 0.68},
+        "LF":   {"PAC": 0.85, "SHO": 0.74, "PAS": 0.70, "DRI": 0.84, "DEF": 0.46, "PHY": 0.65},
+        "RF":   {"PAC": 0.85, "SHO": 0.74, "PAS": 0.70, "DRI": 0.84, "DEF": 0.46, "PHY": 0.65},
+        "MS":   {"PAC": 0.78, "SHO": 0.85, "PAS": 0.60, "DRI": 0.75, "DEF": 0.44, "PHY": 0.72},
+        "LS":   {"PAC": 0.78, "SHO": 0.84, "PAS": 0.60, "DRI": 0.75, "DEF": 0.44, "PHY": 0.70},
+        "RS":   {"PAC": 0.78, "SHO": 0.84, "PAS": 0.60, "DRI": 0.75, "DEF": 0.44, "PHY": 0.70}
+    }
+
+    DEFAULT_MUSTER = {"PAC": 0.68, "SHO": 0.60, "PAS": 0.68, "DRI": 0.68, "DEF": 0.58, "PHY": 0.68}
+    PRIO_GEWICHTE = [0.50, 0.25, 0.15, 0.06, 0.04]
+
+    pos_prios = p.get("positions", ["ZM"])
+    if not pos_prios: pos_prios = ["ZM"]
+
+    gewichte_summe = 0
+    mixed_muster = {"PAC": 0.0, "SHO": 0.0, "PAS": 0.0, "DRI": 0.0, "DEF": 0.0, "PHY": 0.0}
+
+    for idx, pos_code in enumerate(pos_prios[:5]):
+        w = PRIO_GEWICHTE[idx]
+        prof = POS_PROFILE.get(pos_code, DEFAULT_MUSTER)
+        for attr in mixed_muster:
+            mixed_muster[attr] += prof[attr] * w
+        gewichte_summe += w
+
+    if gewichte_summe > 0:
+        for attr in mixed_muster:
+            mixed_muster[attr] /= gewichte_summe
+
+    # 2. Reale Leistungs-Punkte mit flacherer Zuwachskurve
+    nur_echte_trainings = [t for t in ab_erstem_training(p.get("training", [])) if str(t.get("type", "")).strip().lower() == "training"]
+    gesamt_tr = len(nur_echte_trainings)
+    anw_tr = len([t for t in nur_echte_trainings if t.get("present")])
+    tr_quote = (anw_tr / gesamt_tr * 100) if gesamt_tr > 0 else 60
+
+    bonus_leistung = (
+        (stats["⚽ Tore"] * 6) + 
+        (stats["🅰️ Vorlagen"] * 5) + 
+        (len(p.get("completed_challenges", [])) * 4) + 
+        (len(p.get("solved_quizzes", [])) * 4) + 
+        (p.get("winner_pics_count", 0) * 5) + 
+        (stats["🏃‍♂️ Spiele"] * 2.5) + 
+        ((tr_quote - 50) * 0.3)
+    )
+
+    # Start-OVR liegt bei 60 (solider Jugendspieler) und steigt nur durch echte Meilensteine in Richtung 90+
+    ziel_durchschnitt = min(max(60 + int(bonus_leistung / 8), 45), 95)
+
+    muster_schnitt = sum(mixed_muster.values()) / 6
+    skalierung = ziel_durchschnitt / muster_schnitt if muster_schnitt > 0 else 1
+
+    # 3. Finale Einzelwerte berechnen (Gedeckelt auf max 99, Einstieg in den 80er/90er Rängen erfordert Top-Leistung)
+    pac = min(max(int(mixed_muster["PAC"] * skalierung), 1), 99)
+    sho = min(max(int(mixed_muster["SHO"] * skalierung), 1), 99)
+    pas = min(max(int(mixed_muster["PAS"] * skalierung), 1), 99)
+    dri = min(max(int(mixed_muster["DRI"] * skalierung), 1), 99)
+    df_val = min(max(int(mixed_muster["DEF"] * skalierung), 1), 99)
+    phy = min(max(int(mixed_muster["PHY"] * skalierung), 1), 99)
+
+    # 4. Gesamt-Rating (OVR) berechnen
+    ovr = int((pac + sho + pas + dri + df_val + phy) / 6)
+    pos_main = p["positions"][0] if p["positions"] else "ZM"
+
+    avg_pac = int(sum([sp.get("base_pac", 75) for sp in nur_spieler]) / len(nur_spieler))
+    avg_sho = int(sum([sp.get("base_sho", 60) for sp in nur_spieler]) / len(nur_spieler))
+    avg_pas = int(sum([sp.get("base_pas", 65) for sp in nur_spieler]) / len(nur_spieler))
+    avg_dri = int(sum([sp.get("base_dri", 70) for sp in nur_spieler]) / len(nur_spieler))
+    avg_def = int(sum([sp.get("base_def", 55) for sp in nur_spieler]) / len(nur_spieler))
+    avg_phy = int(sum([sp.get("base_phy", 65) for sp in nur_spieler]) / len(nur_spieler))
+
+    # Weichenstellung: Torwart oder Feldspieler
+    if pos_main == "TW":
+        lbl_1, val_1, avg_1 = "DIV", pac, avg_pac
+        lbl_2, val_2, avg_2 = "HAN", sho, avg_sho
+        lbl_3, val_3, avg_3 = "KIC", pas, avg_pas
+        lbl_4, val_4, avg_4 = "REF", dri, avg_dri
+        lbl_5, val_5, avg_5 = "SPD", df_val, avg_def
+        lbl_6, val_6, avg_6 = "POS", phy, avg_phy
+    else:
+        lbl_1, val_1, avg_1 = "PAC", pac, avg_pac
+        lbl_2, val_2, avg_2 = "SHO", sho, avg_sho
+        lbl_3, val_3, avg_3 = "PAS", pas, avg_pas
+        lbl_4, val_4, avg_4 = "DRI", dri, avg_dri
+        lbl_5, val_5, avg_5 = "DEF", df_val, avg_def
+        lbl_6, val_6, avg_6 = "PHY", phy, avg_phy
+
+    card_html = f"""
+    <div style="background: linear-gradient(135deg, #1e3a8a 0%, #172554 40%, #eab308 100%); 
+                width: 260px; height: 350px; border-radius: 14px; padding: 20px; 
+                color: white; font-family: 'Arial Black', -apple-system, sans-serif; box-shadow: 0 12px 24px rgba(0,0,0,0.4);
+                margin: auto; border: 3px solid #facc15; position: relative; box-sizing: border-box;">
+        <div style="font-size: 42px; font-weight: 900; line-height: 36px; float: left; text-align: center; width: 60px; color: #facc15;">
+            {ovr}<br><span style="font-size: 13px; font-weight: bold; color: white; background: #1e3a8a; padding: 1px 5px; border-radius: 3px;">{pos_main}</span>
+        </div>
+        <div style="font-size: 45px; position: absolute; right: 20px; top: 15px; opacity: 0.25;">⚽</div>
+        <div style="clear: both; height: 10px;"></div>
+        <div style="text-align: center; font-size: 20px; margin-bottom: 12px; border-bottom: 2px solid #facc15; padding-bottom: 4px; text-transform: uppercase; letter-spacing: 1px;">
+            {esc(p['name'])}
+        </div>
+        <div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 24px;">
+            <div style="width: 45%; text-align: left;">
+                <div><span style="color:#facc15;">{val_1}</span> {lbl_1}</div>
+                <div><span style="color:#facc15;">{val_2}</span> {lbl_2}</div>
+                <div><span style="color:#facc15;">{val_3}</span> {lbl_3}</div>
+            </div>
+            <div style="width: 45%; text-align: left; border-left: 1px solid rgba(255,255,255,0.2); padding-left: 15px; box-sizing: border-box;">
+                <div><span style="color:#facc15;">{val_4}</span> {lbl_4}</div>
+                <div><span style="color:#facc15;">{val_5}</span> {lbl_5}</div>
+                <div><span style="color:#facc15;">{val_6}</span> {lbl_6}</div>
+            </div>
+        </div>
+        <div style="position: absolute; bottom: 10px; left: 0; width: 100%; text-align: center; font-size: 11px; font-family: sans-serif; color: rgba(255,255,255,0.7); letter-spacing: 0.5px;">
+            FC Alsterbrüder U13 • Nr. {esc(p.get('number', '-'))}
+        </div>
+    </div>
+    """
+    return {"card_html": card_html, "labels": [lbl_1, lbl_2, lbl_3, lbl_4, lbl_5, lbl_6],
+            "werte": [val_1, val_2, val_3, val_4, val_5, val_6], "schnitt": [avg_1, avg_2, avg_3, avg_4, avg_5, avg_6]}
+
+def zeige_fut_radar(p, fut):
+    """Radar: Skill-Profil gegen Team-Durchschnitt."""
+    categories = fut["labels"]
+    fig_radar = go.Figure()
+    fig_radar.add_trace(go.Scatterpolar(r=fut["werte"] + fut["werte"][:1], theta=categories + [categories[0]],
+                                        fill="toself", name=p["name"], line_color="#facc15"))
+    fig_radar.add_trace(go.Scatterpolar(r=fut["schnitt"] + fut["schnitt"][:1], theta=categories + [categories[0]],
+                                        fill="toself", name="Team-Schnitt", line_color="#1e3a8a", opacity=0.35))
+    fig_radar.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
+                            showlegend=True, height=270, margin=dict(l=20, r=20, t=10, b=10), plot_bgcolor="rgba(0,0,0,0)")
+    zeige_diagramm(fig_radar)
+
 # --- SPIELER-STARTSEITE: NÄCHSTE TERMINE, ABSAGE-COUNTDOWN UND ANTWORT-KNÖPFE ---
 COUNTDOWN_AB_STUNDEN = 24  # Live-Countdown erscheint ab 24 Stunden vor der Absagefrist
 
@@ -3503,7 +3655,8 @@ def naechste_stufe(wert, stufen):
 STATUS_SYMBOL = {"zu": "✅", "vielleicht": "🤔", "ab": "❌", "unentschuldigt": "🚫", "nicht_nominiert": "➖"}
 
 # --- UI: NAVIGATION REORGANISIEREN ---
-available_tabs = ["📊 Übersicht", "📅 Termine", "📜 Team-DNA", "📐 Standards", "🔍 Spieler-Profile", "📖 Spielübersicht", "🎮 Challenge & Quiz"]
+# Spieler-Profile (FUT-Karten aller Spieler) nur für den Trainer. Spieler sehen ihre eigene Karte auf „🏠 Mein Bereich“.
+available_tabs = ["📊 Übersicht", "📅 Termine", "📜 Team-DNA", "📐 Standards"] + (["🔍 Spieler-Profile"] if is_trainer else []) + ["📖 Spielübersicht", "🎮 Challenge & Quiz"]
 
 if logged_in_player and not is_trainer: available_tabs.insert(0, "🏠 Mein Bereich")
 if logged_in_player or is_trainer: available_tabs += ["🎥 Videoanalyse"]
@@ -3564,7 +3717,6 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
     meine_stats = berechne_statistiken(ich)
     vorname = str(ich.get("name", "")).split(" ")[0] or "Alsterbruder"
     punkte = gesamt_ep(ich)
-    punkte_anwesenheit = anwesenheits_ep(ich)
     stunde = jetzt_hamburg().hour
     gruss = "Guten Morgen" if stunde < 11 else ("Hallo" if stunde < 18 else "Guten Abend")
     nr_text = f"#{meine_stats['Nr.']}" if meine_stats["Nr."] is not None else "⚽"
@@ -3635,6 +3787,15 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
     k3.metric("⚽ Spiele", f"{sp_da} von {sp_ges}",
               help=f"{round(sp_da / sp_ges * 100) if sp_ges else 0} % der Spiele seit deinem ersten Training")
 
+    # Eigene FUT-Karte mit Skill-Radar (nur die eigene, die anderen Karten sieht nur der Trainer)
+    st.markdown("#### 🃏 Deine FUT-Karte")
+    meine_fut = berechne_fut_karte(ich, meine_stats)
+    f_karte, f_radar = st.columns([1, 2])
+    with f_karte:
+        zeige_html(meine_fut["card_html"], height=380, auto_hoehe=True)
+    with f_radar:
+        zeige_fut_radar(ich, meine_fut)
+
     # Serie, Siegerfotos und Formkurve
     vergangene = vergangene_termine_sortiert(ich)
     serie_aktuell, serie_laengste = anwesenheits_serie(vergangene)
@@ -3664,8 +3825,6 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
                     text=f"Level: noch {schwelle - punkte} EP bis {name} ({punkte} von {schwelle} EP)")
     else:
         st.progress(1.0, text=f"Level: höchste Stufe erreicht, {LEVEL_STUFEN[-1][1]} ({punkte} EP) 👑")
-    st.caption(f"Deine {punkte} EP: {punkte_anwesenheit} aus Trainings und Spielen (je nach Club 2 bis 5 EP pro Termin), "
-               f"{punkte - punkte_anwesenheit} aus Challenges, Quiz und Siegerfotos.")
     quote = meine_stats["Beteiligung"]
     club_ziel = naechste_stufe(quote, CLUB_STUFEN)
     if club_ziel:
@@ -4102,7 +4261,7 @@ if selected_tab == "📐 Standards":
                         st.rerun()
 
 # --- 🔍 TAB 2: SPIELER-PROFILE (FUT + RADAR-CHART + BADGES + FORMKURVE) ---
-if selected_tab == "🔍 Spieler-Profile":
+if selected_tab == "🔍 Spieler-Profile" and is_trainer:
     st.subheader("🔍 Alsterbrüder Spieler-Profile, FUT-Cards & Radar")
     if not nur_spieler:
         st.info("Keine Spieler im Kader hinterlegt.")
@@ -4145,148 +4304,16 @@ if selected_tab == "🔍 Spieler-Profile":
                 "Datum (Original)": str(t.get("date", "")),
                 "Typ": str(t.get("type", "")),
                 "Anwesend": "✅" if t.get("present") else "❌",
-                "Gezählt": "Ja" if id(t) in gezaehlt_ids else "Nein (vor 1. Anwesenheit)",
+                "📸 Siegerfoto": "🏆 Ja" if t.get("siegerfoto") else "",
             } for t in alle_termine])
             if not termin_df.empty:
                 st.dataframe(termin_df.sort_values("Datum", ascending=False), hide_index=True, use_container_width=True)
             else:
                 st.info("Für diesen Spieler sind keine Termine gespeichert.")
         
-        # --- GAUSS/GLÄTTUNG: SCHWELLENWERTE FÜR SAISONSTART & HIGHSCORES ---
-        # 1. Ausbalanciertere Profil-Vorlagen (Nebenstats bleiben in den 40er/50er Rängen)
-        POS_PROFILE = {
-            "TW":   {"PAC": 0.85, "SHO": 0.80, "PAS": 0.70, "DRI": 0.88, "DEF": 0.45, "PHY": 0.82}, # Mapped to DIV, HAN, KIC, REF, SPD, POS
-            "IV":   {"PAC": 0.62, "SHO": 0.48, "PAS": 0.60, "DRI": 0.55, "DEF": 0.88, "PHY": 0.85},
-            "LIV":  {"PAC": 0.62, "SHO": 0.48, "PAS": 0.60, "DRI": 0.55, "DEF": 0.88, "PHY": 0.85},
-            "RIV":  {"PAC": 0.62, "SHO": 0.48, "PAS": 0.60, "DRI": 0.55, "DEF": 0.88, "PHY": 0.85},
-            "LV":   {"PAC": 0.80, "SHO": 0.50, "PAS": 0.68, "DRI": 0.68, "DEF": 0.78, "PHY": 0.78},
-            "RV":   {"PAC": 0.80, "SHO": 0.50, "PAS": 0.68, "DRI": 0.68, "DEF": 0.78, "PHY": 0.78},
-            "ZDM":  {"PAC": 0.65, "SHO": 0.52, "PAS": 0.75, "DRI": 0.68, "DEF": 0.82, "PHY": 0.80},
-            "LZDM": {"PAC": 0.65, "SHO": 0.52, "PAS": 0.75, "DRI": 0.68, "DEF": 0.82, "PHY": 0.80},
-            "RZDM": {"PAC": 0.65, "SHO": 0.52, "PAS": 0.75, "DRI": 0.68, "DEF": 0.82, "PHY": 0.80},
-            "ZM":   {"PAC": 0.70, "SHO": 0.62, "PAS": 0.82, "DRI": 0.74, "DEF": 0.68, "PHY": 0.74},
-            "LZM":  {"PAC": 0.70, "SHO": 0.62, "PAS": 0.82, "DRI": 0.74, "DEF": 0.68, "PHY": 0.74},
-            "RZM":  {"PAC": 0.70, "SHO": 0.62, "PAS": 0.82, "DRI": 0.74, "DEF": 0.68, "PHY": 0.74},
-            "ZOM":  {"PAC": 0.74, "SHO": 0.72, "PAS": 0.82, "DRI": 0.82, "DEF": 0.52, "PHY": 0.64},
-            "LZOM": {"PAC": 0.74, "SHO": 0.72, "PAS": 0.82, "DRI": 0.82, "DEF": 0.52, "PHY": 0.64},
-            "RZOM": {"PAC": 0.74, "SHO": 0.72, "PAS": 0.82, "DRI": 0.82, "DEF": 0.52, "PHY": 0.64},
-            "LM":   {"PAC": 0.82, "SHO": 0.64, "PAS": 0.74, "DRI": 0.80, "DEF": 0.52, "PHY": 0.68},
-            "RM":   {"PAC": 0.82, "SHO": 0.64, "PAS": 0.74, "DRI": 0.80, "DEF": 0.52, "PHY": 0.68},
-            "LF":   {"PAC": 0.85, "SHO": 0.74, "PAS": 0.70, "DRI": 0.84, "DEF": 0.46, "PHY": 0.65},
-            "RF":   {"PAC": 0.85, "SHO": 0.74, "PAS": 0.70, "DRI": 0.84, "DEF": 0.46, "PHY": 0.65},
-            "MS":   {"PAC": 0.78, "SHO": 0.85, "PAS": 0.60, "DRI": 0.75, "DEF": 0.44, "PHY": 0.72},
-            "LS":   {"PAC": 0.78, "SHO": 0.84, "PAS": 0.60, "DRI": 0.75, "DEF": 0.44, "PHY": 0.70},
-            "RS":   {"PAC": 0.78, "SHO": 0.84, "PAS": 0.60, "DRI": 0.75, "DEF": 0.44, "PHY": 0.70}
-        }
+        fut = berechne_fut_karte(p, stats)
+        card_html = fut["card_html"]
 
-        DEFAULT_MUSTER = {"PAC": 0.68, "SHO": 0.60, "PAS": 0.68, "DRI": 0.68, "DEF": 0.58, "PHY": 0.68}
-        PRIO_GEWICHTE = [0.50, 0.25, 0.15, 0.06, 0.04]
-        
-        pos_prios = p.get("positions", ["ZM"])
-        if not pos_prios: pos_prios = ["ZM"]
-
-        gewichte_summe = 0
-        mixed_muster = {"PAC": 0.0, "SHO": 0.0, "PAS": 0.0, "DRI": 0.0, "DEF": 0.0, "PHY": 0.0}
-
-        for idx, pos_code in enumerate(pos_prios[:5]):
-            w = PRIO_GEWICHTE[idx]
-            prof = POS_PROFILE.get(pos_code, DEFAULT_MUSTER)
-            for attr in mixed_muster:
-                mixed_muster[attr] += prof[attr] * w
-            gewichte_summe += w
-
-        if gewichte_summe > 0:
-            for attr in mixed_muster:
-                mixed_muster[attr] /= gewichte_summe
-
-        # 2. Reale Leistungs-Punkte mit flacherer Zuwachskurve
-        nur_echte_trainings = [t for t in ab_erstem_training(p.get("training", [])) if str(t.get("type", "")).strip().lower() == "training"]
-        gesamt_tr = len(nur_echte_trainings)
-        anw_tr = len([t for t in nur_echte_trainings if t.get("present")])
-        tr_quote = (anw_tr / gesamt_tr * 100) if gesamt_tr > 0 else 60
-
-        bonus_leistung = (
-            (stats["⚽ Tore"] * 6) + 
-            (stats["🅰️ Vorlagen"] * 5) + 
-            (len(p.get("completed_challenges", [])) * 4) + 
-            (len(p.get("solved_quizzes", [])) * 4) + 
-            (p.get("winner_pics_count", 0) * 5) + 
-            (stats["🏃‍♂️ Spiele"] * 2.5) + 
-            ((tr_quote - 50) * 0.3)
-        )
-        
-        # Start-OVR liegt bei 60 (solider Jugendspieler) und steigt nur durch echte Meilensteine in Richtung 90+
-        ziel_durchschnitt = min(max(60 + int(bonus_leistung / 8), 45), 95)
-
-        muster_schnitt = sum(mixed_muster.values()) / 6
-        skalierung = ziel_durchschnitt / muster_schnitt if muster_schnitt > 0 else 1
-
-        # 3. Finale Einzelwerte berechnen (Gedeckelt auf max 99, Einstieg in den 80er/90er Rängen erfordert Top-Leistung)
-        pac = min(max(int(mixed_muster["PAC"] * skalierung), 1), 99)
-        sho = min(max(int(mixed_muster["SHO"] * skalierung), 1), 99)
-        pas = min(max(int(mixed_muster["PAS"] * skalierung), 1), 99)
-        dri = min(max(int(mixed_muster["DRI"] * skalierung), 1), 99)
-        df_val = min(max(int(mixed_muster["DEF"] * skalierung), 1), 99)
-        phy = min(max(int(mixed_muster["PHY"] * skalierung), 1), 99)
-        
-        # 4. Gesamt-Rating (OVR) berechnen
-        ovr = int((pac + sho + pas + dri + df_val + phy) / 6)
-        pos_main = p["positions"][0] if p["positions"] else "ZM"
-        
-        avg_pac = int(sum([sp.get("base_pac", 75) for sp in nur_spieler]) / len(nur_spieler))
-        avg_sho = int(sum([sp.get("base_sho", 60) for sp in nur_spieler]) / len(nur_spieler))
-        avg_pas = int(sum([sp.get("base_pas", 65) for sp in nur_spieler]) / len(nur_spieler))
-        avg_dri = int(sum([sp.get("base_dri", 70) for sp in nur_spieler]) / len(nur_spieler))
-        avg_def = int(sum([sp.get("base_def", 55) for sp in nur_spieler]) / len(nur_spieler))
-        avg_phy = int(sum([sp.get("base_phy", 65) for sp in nur_spieler]) / len(nur_spieler))
-
-        # Weichenstellung: Torwart oder Feldspieler
-        if pos_main == "TW":
-            lbl_1, val_1, avg_1 = "DIV", pac, avg_pac
-            lbl_2, val_2, avg_2 = "HAN", sho, avg_sho
-            lbl_3, val_3, avg_3 = "KIC", pas, avg_pas
-            lbl_4, val_4, avg_4 = "REF", dri, avg_dri
-            lbl_5, val_5, avg_5 = "SPD", df_val, avg_def
-            lbl_6, val_6, avg_6 = "POS", phy, avg_phy
-        else:
-            lbl_1, val_1, avg_1 = "PAC", pac, avg_pac
-            lbl_2, val_2, avg_2 = "SHO", sho, avg_sho
-            lbl_3, val_3, avg_3 = "PAS", pas, avg_pas
-            lbl_4, val_4, avg_4 = "DRI", dri, avg_dri
-            lbl_5, val_5, avg_5 = "DEF", df_val, avg_def
-            lbl_6, val_6, avg_6 = "PHY", phy, avg_phy
-
-        card_html = f"""
-        <div style="background: linear-gradient(135deg, #1e3a8a 0%, #172554 40%, #eab308 100%); 
-                    width: 260px; height: 350px; border-radius: 14px; padding: 20px; 
-                    color: white; font-family: 'Arial Black', -apple-system, sans-serif; box-shadow: 0 12px 24px rgba(0,0,0,0.4);
-                    margin: auto; border: 3px solid #facc15; position: relative; box-sizing: border-box;">
-            <div style="font-size: 42px; font-weight: 900; line-height: 36px; float: left; text-align: center; width: 60px; color: #facc15;">
-                {ovr}<br><span style="font-size: 13px; font-weight: bold; color: white; background: #1e3a8a; padding: 1px 5px; border-radius: 3px;">{pos_main}</span>
-            </div>
-            <div style="font-size: 45px; position: absolute; right: 20px; top: 15px; opacity: 0.25;">⚽</div>
-            <div style="clear: both; height: 10px;"></div>
-            <div style="text-align: center; font-size: 20px; margin-bottom: 12px; border-bottom: 2px solid #facc15; padding-bottom: 4px; text-transform: uppercase; letter-spacing: 1px;">
-                {esc(p['name'])}
-            </div>
-            <div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 24px;">
-                <div style="width: 45%; text-align: left;">
-                    <div><span style="color:#facc15;">{val_1}</span> {lbl_1}</div>
-                    <div><span style="color:#facc15;">{val_2}</span> {lbl_2}</div>
-                    <div><span style="color:#facc15;">{val_3}</span> {lbl_3}</div>
-                </div>
-                <div style="width: 45%; text-align: left; border-left: 1px solid rgba(255,255,255,0.2); padding-left: 15px; box-sizing: border-box;">
-                    <div><span style="color:#facc15;">{val_4}</span> {lbl_4}</div>
-                    <div><span style="color:#facc15;">{val_5}</span> {lbl_5}</div>
-                    <div><span style="color:#facc15;">{val_6}</span> {lbl_6}</div>
-                </div>
-            </div>
-            <div style="position: absolute; bottom: 10px; left: 0; width: 100%; text-align: center; font-size: 11px; font-family: sans-serif; color: rgba(255,255,255,0.7); letter-spacing: 0.5px;">
-                FC Alsterbrüder U13 • Nr. {esc(p.get('number', '-'))}
-            </div>
-        </div>
-        """
-        
         c_card, c_right = st.columns([1, 2])
         with c_card:
             zeige_html(card_html, height=380, auto_hoehe=True)
@@ -4299,21 +4326,7 @@ if selected_tab == "🔍 Spieler-Profile":
 
         with c_right:
             st.markdown("### 🕸️ Skill-Profile vs. Team-Durchschnitt")
-            categories = [lbl_1, lbl_2, lbl_3, lbl_4, lbl_5, lbl_6]
-            fig_radar = go.Figure()
-            fig_radar.add_trace(go.Scatterpolar(
-                r=[val_1, val_2, val_3, val_4, val_5, val_6, val_1],
-                theta=categories + [categories[0]], fill='toself', name=p['name'], line_color='#facc15'
-            ))
-            fig_radar.add_trace(go.Scatterpolar(
-                r=[avg_1, avg_2, avg_3, avg_4, avg_5, avg_6, avg_1],
-                theta=categories + [categories[0]], fill='toself', name='Team-Schnitt', line_color='#1e3a8a', opacity=0.35
-            ))
-            fig_radar.update_layout(
-                polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
-                showlegend=True, height=270, margin=dict(l=20, r=20, t=10, b=10), plot_bgcolor="rgba(0,0,0,0)"
-            )
-            zeige_diagramm(fig_radar)
+            zeige_fut_radar(p, fut)
             
             st.markdown("### 📈 Formkurve (Letzte 5 Einheiten)")
             # Nur echte Trainingseinheiten filtern
