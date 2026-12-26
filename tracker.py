@@ -580,11 +580,16 @@ def kurzes_namensformat(vollname, alle_namen_liste):
         return f"{vorname} {nachname[0]}."
     return vorname
 
+# Level nach EP (von Pascal am 26.12.2026 festgelegt). Die Namen steigen nur auf, kein Level klingt nach Abwertung.
+LEVEL_STUFEN = [(0, "🟢 Talent"), (75, "🔵 Perspektivspieler"), (175, "🟣 Rotationsspieler"),
+                (300, "🟠 Stammspieler"), (450, "🔴 Schlüsselspieler"), (650, "👑 Alsterbrüder-Legende")]
+
 def berechne_level(punkte):
-    if punkte >= 300: return "👑 Alsterbrüder-Legende"
-    elif punkte >= 150: return "🟣 Team-Leader"
-    elif punkte >= 50: return "🔵 Stammspieler"
-    else: return "🟢 Jugend-Rookie"
+    level = LEVEL_STUFEN[0][1]
+    for schwelle, name in LEVEL_STUFEN:
+        if punkte >= schwelle:
+            level = name
+    return level
 
 # --- NATIVE HTML5 TAKTIKBOARD KOMPONENTE (PERFEKTE GEOMETRIE & MAGNETE) ---
 def render_html5_taktikboard():
@@ -3441,7 +3446,6 @@ def teilnahme_nach_art(spieler):
             sp_da += 1 if t.get("present") else 0
     return tr_da, tr_ges, sp_da, sp_ges
 
-LEVEL_STUFEN = [(0, "🟢 Jugend-Rookie"), (50, "🔵 Stammspieler"), (150, "🟣 Team-Leader"), (300, "👑 Alsterbrüder-Legende")]
 CLUB_STUFEN = [(50, "🥉 Bronze-Club"), (75, "🥈 Silber-Club"), (90, "🥇 Gold-Club")]
 
 def vergangene_termine_sortiert(spieler):
@@ -3451,6 +3455,29 @@ def vergangene_termine_sortiert(spieler):
              if zaehlt_standardmaessig(t.get("type", "Training"))
              and normalisiere_datum(t.get("date")) and normalisiere_datum(t.get("date")) <= heute_str]
     return sorted(liste, key=lambda t: normalisiere_datum(t.get("date")))
+
+def anwesenheit_ep_fuer_quote(quote):
+    """EP für einen besuchten Termin, gestaffelt nach dem Club zu diesem Zeitpunkt."""
+    if quote >= 90: return 5   # Gold-Club
+    if quote >= 75: return 4   # Silber-Club
+    if quote >= 50: return 3   # Bronze-Club
+    return 2
+
+def anwesenheits_ep(spieler):
+    """EP aus der Anwesenheit, berechnet aus den vorhandenen Terminen (wird nicht gespeichert).
+    Jeder besuchte Termin zählt mit der Quote, die der Spieler an diesem Tag hatte.
+    Rutscht er später in einen niedrigeren Club, bleiben die schon verdienten EP erhalten."""
+    ep = da = gesamt = 0
+    for t in vergangene_termine_sortiert(spieler):
+        gesamt += 1
+        if t.get("present"):
+            da += 1
+            ep += anwesenheit_ep_fuer_quote(da / gesamt * 100)
+    return ep
+
+def gesamt_ep(spieler):
+    """Gespeicherte EP (Challenges, Quiz, Siegerfotos) plus EP aus der Anwesenheit."""
+    return int(spieler.get("points", 0) or 0) + anwesenheits_ep(spieler)
 
 def anwesenheits_serie(termine_sortiert):
     """(aktuelle Serie, längste Serie): Termine in Folge dabei."""
@@ -3536,7 +3563,8 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
     fuehre_termin_antworten_zusammen(st.session_state.data)
     meine_stats = berechne_statistiken(ich)
     vorname = str(ich.get("name", "")).split(" ")[0] or "Alsterbruder"
-    punkte = ich.get("points", 0) or 0
+    punkte = gesamt_ep(ich)
+    punkte_anwesenheit = anwesenheits_ep(ich)
     stunde = jetzt_hamburg().hour
     gruss = "Guten Morgen" if stunde < 11 else ("Hallo" if stunde < 18 else "Guten Abend")
     nr_text = f"#{meine_stats['Nr.']}" if meine_stats["Nr."] is not None else "⚽"
@@ -3636,6 +3664,8 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
                     text=f"Level: noch {schwelle - punkte} EP bis {name} ({punkte} von {schwelle} EP)")
     else:
         st.progress(1.0, text=f"Level: höchste Stufe erreicht, {LEVEL_STUFEN[-1][1]} ({punkte} EP) 👑")
+    st.caption(f"Deine {punkte} EP: {punkte_anwesenheit} aus Trainings und Spielen (je nach Club 2 bis 5 EP pro Termin), "
+               f"{punkte - punkte_anwesenheit} aus Challenges, Quiz und Siegerfotos.")
     quote = meine_stats["Beteiligung"]
     club_ziel = naechste_stufe(quote, CLUB_STUFEN)
     if club_ziel:
@@ -4264,7 +4294,8 @@ if selected_tab == "🔍 Spieler-Profile":
             if stats["Badges"]:
                 st.write(" ".join([f"`{b}`" for b in stats["Badges"]]))
             else: st.caption("Noch keine Spezial-Badges freigeschaltet.")
-            st.info(f"**Alsterbrüder-Rang:** {berechne_level(p.get('points', 0))} (`{p.get('points', 0)} EP`)")
+            _ep_gesamt = gesamt_ep(p)
+            st.info(f"**Alsterbrüder-Rang:** {berechne_level(_ep_gesamt)} (`{_ep_gesamt} EP`, davon {anwesenheits_ep(p)} aus der Anwesenheit)")
 
         with c_right:
             st.markdown("### 🕸️ Skill-Profile vs. Team-Durchschnitt")
@@ -4707,7 +4738,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                             logged_in_player["solved_quizzes"].extend(neu_geloest)
                             speichere_daten(st.session_state.data)
                             st.balloons()
-                            st.success(f"🎉 Richtig gewusst! Du hast `{neue_punkte} EP` erhalten! Dein neues Level liegt bei `{berechne_level(logged_in_player['points'])}`.")
+                            st.success(f"🎉 Richtig gewusst! Du hast `{neue_punkte} EP` erhalten! Dein neues Level liegt bei `{berechne_level(gesamt_ep(logged_in_player))}`.")
                             st.rerun()
                         else:
                             st.error("❌ Das war leider noch nicht ganz richtig. Lies dir die Fragen nochmal genau durch!")
