@@ -3627,6 +3627,49 @@ def anwesenheits_ep(spieler):
             ep += anwesenheit_ep_fuer_quote(da / gesamt * 100)
     return ep
 
+def ep_aufschluesselung(spieler):
+    """Zeilen für die EP-Berechnung eines Spielers (nur Trainer-Ansicht).
+    Challenges und Quiz werden mit ihren aktuellen Punkten aus dem Katalog bewertet. Was sich im gespeicherten
+    EP-Feld keiner Quelle eindeutig zuordnen lässt (gelöschte Aufgaben, geänderte Punkte, Handeinträge), steht unter „Sonstige/Rest“."""
+    zeilen = []
+    # Anwesenheit nach Club zum jeweiligen Zeitpunkt
+    stufen = {5: "🥇 Gold-Club (90 %+)", 4: "🥈 Silber-Club (75 %+)", 3: "🥉 Bronze-Club (50 %+)", 2: "unter 50 %"}
+    anzahl = {5: 0, 4: 0, 3: 0, 2: 0}
+    da = gesamt = 0
+    for t in vergangene_termine_sortiert(spieler):
+        gesamt += 1
+        if t.get("present"):
+            da += 1
+            anzahl[anwesenheit_ep_fuer_quote(da / gesamt * 100)] += 1
+    for ep_wert in (5, 4, 3, 2):
+        if anzahl[ep_wert]:
+            zeilen.append({"Quelle": f"Anwesenheit {stufen[ep_wert]}", "Berechnung": f"{anzahl[ep_wert]} Termine × {ep_wert} EP",
+                           "EP": anzahl[ep_wert] * ep_wert})
+    # Gespeicherte EP aufteilen
+    gespeichert = int(spieler.get("points", 0) or 0)
+    ch_punkte = {f"ch_id_{c.get('id')}": int(c.get("points", 25) or 0) for c in st.session_state.data.get("challenge_pool", [])}
+    ch_erledigt = spieler.get("completed_challenges", [])
+    ch_bekannt = [c for c in ch_erledigt if c in ch_punkte]
+    ch_ep = sum(ch_punkte[c] for c in ch_bekannt)
+    if ch_erledigt:
+        zeilen.append({"Quelle": "⚡ Challenges", "Berechnung": f"{len(ch_bekannt)} geschafft" + (f" (+{len(ch_erledigt) - len(ch_bekannt)} nicht mehr im Katalog)" if len(ch_bekannt) < len(ch_erledigt) else ""),
+                       "EP": ch_ep})
+    q_punkte = {q.get("id"): int(q.get("points", 10) or 0) for q in st.session_state.data.get("quiz_pool", [])}
+    q_geloest = spieler.get("solved_quizzes", [])
+    q_bekannt = [q for q in q_geloest if q in q_punkte]
+    q_ep = sum(q_punkte[q] for q in q_bekannt)
+    if q_geloest:
+        zeilen.append({"Quelle": "🧩 Taktik-Quiz", "Berechnung": f"{len(q_bekannt)} {'Frage' if len(q_bekannt) == 1 else 'Fragen'} gelöst" + (f" (+{len(q_geloest) - len(q_bekannt)} nicht mehr im Katalog)" if len(q_bekannt) < len(q_geloest) else ""),
+                       "EP": q_ep})
+    fotos = int(spieler.get("winner_pics_count", 0) or 0)
+    if fotos:
+        zeilen.append({"Quelle": "📸 Siegerfotos", "Berechnung": f"{fotos} × 15 EP", "EP": fotos * 15})
+    rest = gespeichert - ch_ep - q_ep - fotos * 15
+    if rest:
+        zeilen.append({"Quelle": "❔ Sonstige/Rest", "Berechnung": "nicht eindeutig zuzuordnen (z. B. gelöschte Aufgaben, später geänderte Punkte)", "EP": rest})
+    zeilen.append({"Quelle": "Σ Gesamt", "Berechnung": f"{gespeichert} gespeichert + {anwesenheits_ep(spieler)} aus Anwesenheit", "EP": gesamt_ep(spieler)})
+    return zeilen
+
 def gesamt_ep(spieler):
     """Gespeicherte EP (Challenges, Quiz, Siegerfotos) plus EP aus der Anwesenheit."""
     return int(spieler.get("points", 0) or 0) + anwesenheits_ep(spieler)
@@ -4323,6 +4366,12 @@ if selected_tab == "🔍 Spieler-Profile" and is_trainer:
             else: st.caption("Noch keine Spezial-Badges freigeschaltet.")
             _ep_gesamt = gesamt_ep(p)
             st.info(f"**Alsterbrüder-Rang:** {berechne_level(_ep_gesamt)} (`{_ep_gesamt} EP`, davon {anwesenheits_ep(p)} aus der Anwesenheit)")
+            if is_trainer:
+                with st.expander("🧮 EP-Berechnung im Detail (nur Trainer)"):
+                    st.dataframe(pd.DataFrame(ep_aufschluesselung(p)), hide_index=True, use_container_width=True,
+                                 column_config={"EP": st.column_config.NumberColumn("EP", format="%d")})
+                    st.caption("Anwesenheits-EP werden aus den Terminen berechnet: Jeder besuchte Termin zählt mit dem Club, in dem der Spieler an dem Tag war. "
+                               "Challenges und Quiz sind mit ihren aktuellen Punkten aus dem Katalog bewertet.")
 
         with c_right:
             st.markdown("### 🕸️ Skill-Profile vs. Team-Durchschnitt")
