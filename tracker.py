@@ -2299,8 +2299,9 @@ def entzerre_beschriftungen(formen):
         if s.get("type") != "text":
             continue
         beste, beste_wert = None, None
-        for dx, dy in versatz:
-            x, y = s["x"] + dx, s["y"] + dy
+        orte = [(s["x"], s["y"])] + [tuple(o) for o in s.pop("ersatz", [])]
+        for (ox, oy), (dx, dy) in [(o, v) for v in versatz for o in orte]:
+            x, y = ox + dx, oy + dy
             box = _text_box(x, y, s["text"])
             if box[0] < 2 or box[1] < 2 or box[2] > 548 or box[3] > 378:
                 continue
@@ -2369,7 +2370,10 @@ def bereinige_board_skizze(formen, vorlage="Plain"):
             x, y = _skizzen_zahl(s.get("x"), 550), _skizzen_zahl(s.get("y"), 380)
             text = re.sub(r"[<>]", "", str(s.get("text", ""))).replace("\n", " ")[:30]
             if x is not None and y is not None and text.strip():
-                sauber.append({"type": "text", "x": x, "y": y, "text": text, "color": farbe})
+                eintrag = {"type": "text", "x": x, "y": y, "text": text, "color": farbe}
+                if isinstance(s.get("ersatz"), list):
+                    eintrag["ersatz"] = [o for o in s["ersatz"] if isinstance(o, list) and len(o) == 2][:3]
+                sauber.append(eintrag)
         elif typ == "utensil" and s.get("uType") in SKIZZEN_UTENSILIEN:
             x, y = _skizzen_zahl(s.get("x"), 550), _skizzen_zahl(s.get("y"), 380)
             if x is not None and y is not None:
@@ -2546,16 +2550,36 @@ def lese_pdf_skizze(datei_bytes):
             punkt["label"] = labels[i][:3]
         formen.append(punkt)
 
-    # Feldmaße (z. B. "20-25 m") als Beschriftung am Feldrand
-    masse = [s["text"].strip() for s in textteile
-             if re.fullmatch(r"\d+\s*(-\s*\d+)?\s*m", s["text"].strip()) and in_skizze(*((s["bbox"][0] + s["bbox"][2]) / 2, (s["bbox"][1] + s["bbox"][3]) / 2))]
-    if masse:
-        x, y = board((fx0 + fx1) / 2, fy0)
-        formen.append({"type": "text", "x": x, "y": max(y - 22, 15), "text": " x ".join(masse[:2]), "color": "#000000"})
+    # Feldmaße (z. B. "20-25 m"): senkrecht geschriebene Maße gehören zur Feldlänge (y), waagerechte zur Breite (x)
+    masse = []
+    for s in textteile:
+        text = s["text"].strip()
+        x0, y0, x1, y1 = s["bbox"]
+        if re.fullmatch(r"\d+\s*(-\s*\d+)?\s*m", text) and in_skizze((x0 + x1) / 2, (y0 + y1) / 2):
+            achse = "y" if (y1 - y0) > (x1 - x0) else "x"
+            if all(a != achse for _, a in masse):
+                masse.append((re.sub(r"(\d)\s*m$", r"\1 m", text), achse))
 
-    return {"hoch": hoch, "breite": bw, "hoehe": bh, "formen": formen,
+    return {"hoch": hoch, "breite": bw, "hoehe": bh, "formen": formen, "masse": masse,
             "anzahl": {"grosse_tore": sum(1 for t in tore if t[3]), "minitore": sum(1 for t in tore if not t[3]),
                        "spieler": len(spieler), "huetchen": len(huetchen), "baelle": len(baelle)}}
+
+def platziere_feldmasse(masse, hoch):
+    """Setzt Länge und Breite mittig an die Seitenlinien des fertigen (querformatigen) Boards.
+    Bei gedrehten Skizzen tauschen die Achsen. Die App schiebt die Texte danach frei, falls dort etwas steht."""
+    links, oben, rechts, unten = (70, 45, 480, 335) if hoch else (80, 75, 470, 305)
+    texte = []
+    for text, achse in masse:
+        waagerecht = (achse == "x") != hoch   # Maß verläuft im fertigen Board waagerecht
+        breite = 9 * len(text)
+        mitte_x, mitte_y = (links + rechts) / 2 - breite / 2 + 10, (oben + unten) / 2
+        if waagerecht:   # oben, sonst unten
+            orte = [(mitte_x, max(oben - 14, 15)), (mitte_x, min(unten + 16, 362))]
+        else:            # rechts, sonst links
+            orte = [(rechts + 18, mitte_y), (max(links - 8 - breite + 10, 12), mitte_y)]
+        texte.append({"type": "text", "x": round(orte[0][0], 1), "y": round(orte[0][1], 1), "text": text,
+                      "color": "#000000", "ersatz": [[round(a, 1), round(b, 1)] for a, b in orte[1:]]})
+    return texte
 
 def pymupdf_verfuegbar():
     try:
@@ -2599,8 +2623,10 @@ Lies die Übung aus und gib AUSSCHLIESSLICH ein JSON-Objekt in diesem Format zur
 
 TEXTE:
 - "aufbau": Ablauf, Anpassungen und Variationen auf Deutsch, jeweils mit Überschrift (z. B. "ABLAUF:") und Spiegelstrichen.
-  Erste Zeile: "Skizze: X = gelb, O = rot" (bei weiteren Teams auch deren Farben), damit die Bezeichnungen im Text zur Skizze passen.
-  Zweite Zeile: die Feldmaße aus der Skizze (z. B. "Feld: 20-25 m x 12-18 m").
+  Erste Zeile: die Feldmaße aus der Skizze (z. B. "Feld: 20-25 m x 12-18 m").
+- In "aufbau" UND "coaching" nennst du die Teams nach ihrer Farbe in der Skizze statt mit X und O:
+  X wird zu "Gelb", O wird zu "Rot", mit Nummer z. B. X1 -> "Gelb 1", O2 -> "Rot 2", "die O" -> "die Roten".
+  Weitere Teams heißen "Orange", "Blau" und "Braun" (Raute, Quadrat, Sechseck). TW bleibt TW, TR heißt "Trainer".
 - "coaching": nur die Coaching-Punkte aus dem Abschnitt COACHING, als Spiegelstriche. Gibt es keinen Abschnitt COACHING,
   formuliere 2 bis 3 kurze Coaching-Punkte passend zum Ablauf.
 - Lass Copyright-Hinweis, QR-Code, Logo und Seitenzahlen weg.
@@ -2670,6 +2696,7 @@ Zeichne KEINE Spieler, Tore, Hütchen, Bälle oder Texte. Gibt es keine Pfeile, 
         formen = vektor["formen"] + pfeile
         if vektor["hoch"]:
             formen = drehe_skizze_quer(formen)
+        formen += platziere_feldmasse(vektor.get("masse", []), vektor["hoch"])
         return _baue_import_ergebnis(daten, formen, [], "pdf")
 
     # Weg B: Bild oder Bild-PDF -> die KI zählt und zeichnet alles selbst
