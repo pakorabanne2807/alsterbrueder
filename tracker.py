@@ -1020,7 +1020,13 @@ def render_html5_taktikboard():
             
             const key = e.key.toLowerCase();
             
-            if (e.key === 'Delete' || e.key === 'Backspace') {
+            if (e.key === 'Escape') {
+                // Esc: Werkzeug/Symbol abwählen und Markierung aufheben -> zurück zu "Bewegen"
+                e.preventDefault();
+                selectedShapes = [];
+                setTool('move');
+                statusBar.innerText = "⎋ Auswahl aufgehoben – du kannst jetzt einen Bereich markieren.";
+            } else if (e.key === 'Delete' || e.key === 'Backspace') {
                 deleteSelection();
             } else if (key === 'c' && (e.ctrlKey || e.metaKey)) {
                 copySelection();
@@ -1657,7 +1663,8 @@ def sortiere_gemini_modelle(modell_namen):
                 if "gemini" in m.lower() and not any(s in m.lower() for s in GEMINI_SONDERMODELLE)]
     return sorted(passende, key=rang)
 
-def get_gemini_json_text(prompt, api_key):
+def get_gemini_json_text(prompt, api_key, datei=None):
+  # datei (optional): {'mime_type': ..., 'data': base64-Text} für PDF- oder Bild-Import
   key = api_key.strip()
 
   # 1. Schneller Offline-Check vor dem Netzwerkaufruf
@@ -1707,12 +1714,12 @@ def get_gemini_json_text(prompt, api_key):
   for model_name in sorted_models:
     url = f'https://generativelanguage.googleapis.com/{api_version}/{model_name}:generateContent'
     payload = {
-        'contents': [{'parts': [{'text': prompt}]}],
+        'contents': [{'parts': ([{'inline_data': datei}] if datei else []) + [{'text': prompt}]}],
         'generationConfig': {'responseMimeType': 'application/json'},
     }
 
     try:
-      response = requests.post(url, json=payload, headers=key_header, timeout=25)
+      response = requests.post(url, json=payload, headers=key_header, timeout=90 if datei else 25)
 
       if response.status_code == 200:
         res_data = response.json()
@@ -2192,6 +2199,214 @@ def generiere_ki_skizze(uebungs_text, api_key):
         with st.expander("🔍 Fehleranalyse: Was hat die KI geantwortet?"):
             st.code(raw_text)
         return None
+
+# ==============================================================================
+# IMPORT: ÜBUNG AUS PDF ODER SCREENSHOT (z. B. ADVANCE FOOTBALL)
+# ==============================================================================
+IMPORT_DATEITYPEN = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg"}
+IMPORT_MAX_MB = 15  # Gemini nimmt Dateien bis ca. 20 MB direkt an
+SKIZZEN_UTENSILIEN = ("ball", "cone", "pole", "minigoal", "minigoal_v", "largegoal", "largegoal_v")
+SKIZZEN_VORLAGEN = ("Plain", "EinTor", "ZweiTore")
+TW_OPTIONEN = ["Egal", "Ohne TW (0)", "1 TW", "2 TW"]
+
+def _skizzen_zahl(wert, maximum):
+    """Macht aus einer KI-Koordinate eine Zahl innerhalb des Feldes (0 bis maximum)."""
+    try:
+        zahl = float(wert)
+    except (TypeError, ValueError):
+        return None
+    return round(min(max(zahl, 0), maximum), 1)
+
+def bereinige_board_skizze(formen, vorlage="Plain"):
+    """Behält nur gültige Skizzen-Elemente mit Koordinaten im Feld und gibt den Board-Code (JSON-Text) zurück."""
+    sauber = []
+    for s in (formen or [])[:120]:
+        if not isinstance(s, dict):
+            continue
+        typ = s.get("type")
+        farbe = str(s.get("color", "#ffffff"))
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", farbe):
+            farbe = "#ffffff"
+        if typ == "dot":
+            x, y = _skizzen_zahl(s.get("x"), 550), _skizzen_zahl(s.get("y"), 380)
+            if x is not None and y is not None:
+                sauber.append({"type": "dot", "x": x, "y": y, "color": farbe})
+        elif typ in ("line", "dashed"):
+            werte = [_skizzen_zahl(s.get(k), 550 if k.startswith("x") else 380) for k in ("x1", "y1", "x2", "y2")]
+            if None not in werte:
+                sauber.append({"type": typ, "x1": werte[0], "y1": werte[1], "x2": werte[2], "y2": werte[3], "color": farbe})
+        elif typ == "curve":
+            werte = [_skizzen_zahl(s.get(k), 550 if k.startswith(("x", "cx")) else 380) for k in ("x0", "y0", "cx", "cy", "x2", "y2")]
+            if None not in werte:
+                sauber.append({"type": "curve", "x0": werte[0], "y0": werte[1], "cx": werte[2], "cy": werte[3],
+                               "x2": werte[4], "y2": werte[5], "color": farbe})
+        elif typ == "text":
+            x, y = _skizzen_zahl(s.get("x"), 550), _skizzen_zahl(s.get("y"), 380)
+            text = re.sub(r"[<>]", "", str(s.get("text", "")))[:40]
+            if x is not None and y is not None and text.strip():
+                sauber.append({"type": "text", "x": x, "y": y, "text": text, "color": farbe})
+        elif typ == "utensil" and s.get("uType") in SKIZZEN_UTENSILIEN:
+            x, y = _skizzen_zahl(s.get("x"), 550), _skizzen_zahl(s.get("y"), 380)
+            if x is not None and y is not None:
+                sauber.append({"type": "utensil", "uType": s["uType"], "x": x, "y": y, "color": farbe})
+    if not sauber:
+        return ""
+    vorlage = vorlage if vorlage in SKIZZEN_VORLAGEN else "Plain"
+    sauber.append({"type": "meta", "template": vorlage})
+    return json.dumps(sauber, ensure_ascii=False, separators=(",", ":"))
+
+def lese_uebung_aus_datei(datei_bytes, mime_type, api_key):
+    """Lässt Gemini eine Übung (PDF oder Bild) auslesen und die Skizze ins Skizzenboard-Format übertragen."""
+    phasen_liste = ", ".join(f'"{p}"' for p in PHASEN_NAMEN)
+    prompt = f"""
+Du bekommst die Beschreibung einer Fußball-Übung (PDF oder Bild, z. B. von Advance Football) für eine U13-Mannschaft.
+Lies die Übung aus und gib AUSSCHLIESSLICH ein JSON-Objekt in diesem Format zurück:
+{{
+  "name": "Name der Übung",
+  "phase": eine dieser Phasen: {phasen_liste},
+  "schwerpunkt": "kurzer Schwerpunkt, z. B. Passspiel unter Druck",
+  "spieler": "Spieleranzahl, z. B. 8-12 Spieler",
+  "tw": einer dieser Werte: "Egal", "Ohne TW (0)", "1 TW", "2 TW",
+  "aufbau": "Text, siehe AUFBAU-TEXT unten",
+  "vorlage": "Plain",
+  "formen": [ ... Skizzen-Elemente, siehe unten ... ]
+}}
+
+AUFBAU-TEXT:
+- Übernimm Ablauf, Coaching, Anpassungen und Variationen auf Deutsch, jeweils mit Überschrift (z. B. "ABLAUF:") und Spiegelstrichen.
+- Nenne die Feldmaße aus der Skizze (z. B. "Feld: 20-25 m x 12-18 m").
+- Erste Zeile: "Skizze: X = gelb, O = rot" (bei weiteren Teams auch deren Farben), damit die Bezeichnungen im Text zur Skizze passen.
+- Lass Copyright-Hinweis, QR-Code, Logo und Seitenzahlen weg.
+- Unser Platz: Viertelfeld, max. 2 Jugendtore, 4 Minitore, Hütchen und Stangen. Braucht die Übung mehr Tore oder ein
+  größeres Feld, schreib am Ende eine Zeile "HINWEIS:" mit einem kurzen Vorschlag zur Anpassung.
+
+SKIZZE ÜBERTRAGEN:
+Zeichne die Skizze aus der Datei möglichst genau mit den Elementen unten nach.
+- Das Board ist 550 x 380 Punkte groß, x geht nach rechts, y nach unten. Behalte oben und unten der Vorlage bei
+  (Tore oben bleiben oben) und strecke die Skizze in der Breite, nicht drehen.
+- Das Spielfeld der Vorlage (meist gestrichelte Außenlinie) kommt auf x=70 bis 480 und y=45 bis 335. Markiere seine 4 Ecken mit Hütchen.
+- Spieler, Bälle und Trainer außerhalb des Feldes (z. B. Warteschlangen) kommen in den Rand daneben, aber innerhalb von x=10 bis 540 und y=10 bis 372.
+- Zonen- oder Startlinien ohne Pfeil (z. B. rote gestrichelte Linien) markierst du mit Hütchen an beiden Enden, KEINE Linie zeichnen,
+  denn Linien bekommen im Board automatisch eine Pfeilspitze.
+- Nimm immer "vorlage": "Plain" und setze alle Tore selbst als Elemente an ihre Position.
+Erlaubte Elemente (Farben als #rrggbb):
+- Spieler: {{"type": "dot", "x": 100, "y": 200, "color": "#facc15"}}
+  Farben: X / Kreuze = gelb #facc15, O / Kreise = rot #ef4444, Torwart (TW) = schwarz #000000,
+  weitere Teams (Raute, Quadrat, Sechseck ...) = orange #f97316, blau #3b82f6, braun #92400e, Trainer (TR) = weiß #ffffff
+- Spielernummer oder Kürzel (z. B. "1", "TW", "TR"): {{"type": "text", "x": Spieler-x + 20, "y": Spieler-y - 10, "text": "1", "color": "#000000"}}
+- Ball (schwarze Punkte in der Vorlage): {{"type": "utensil", "uType": "ball", "x": 110, "y": 205}}
+- Hütchen (Dreiecke in der Vorlage): {{"type": "utensil", "uType": "cone", "x": 60, "y": 60}}
+- Stange: {{"type": "utensil", "uType": "pole", "x": 200, "y": 150}}
+- Minitor (kleines Tor, ca. 40 Punkte breit): uType "minigoal" (waagerecht) oder "minigoal_v" (senkrecht)
+- Großes Tor (ca. 90 Punkte breit): uType "largegoal" (waagerecht) oder "largegoal_v" (senkrecht)
+- Pass / Ballweg (durchgezogener oder gepunkteter Pfeil): {{"type": "line", "x1": 100, "y1": 200, "x2": 250, "y2": 120, "color": "#ffffff"}}
+- Laufweg ohne Ball (gestrichelter Pfeil): {{"type": "dashed", "x1": ..., "y1": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
+- Dribbling (Wellenlinie mit Pfeil): {{"type": "curve", "x0": ..., "y0": ..., "cx": ..., "cy": ..., "x2": ..., "y2": ..., "color": "#ffffff"}} (cx/cy = Kontrollpunkt der Kurve, leicht seitlich versetzt)
+- Feldmaße als Beschriftung am Rand, alle Beschriftungen mit y zwischen 15 und 360 (z. B. "20-25 m"): {{"type": "text", "x": ..., "y": ..., "text": "20-25 m", "color": "#000000"}}
+Höchstens 100 Elemente. Gibt es keine Skizze, lass "formen" leer.
+"""
+    datei = {"mime_type": mime_type, "data": base64.b64encode(datei_bytes).decode("ascii")}
+    raw_text = get_gemini_json_text(prompt, api_key, datei=datei)
+    daten = json.loads(extract_json_array(raw_text))
+    if isinstance(daten, list):
+        daten = next((d for d in daten if isinstance(d, dict) and d.get("name")), daten[0] if daten else {})
+    if not isinstance(daten, dict):
+        raise ValueError("Die KI hat keine lesbare Übung zurückgegeben.")
+    phase = daten.get("phase", "")
+    tw = daten.get("tw", "Egal")
+    return {
+        "name": str(daten.get("name", "")).strip(),
+        "phase": phase if phase in PHASEN_NAMEN else PHASEN_NAMEN[0],
+        "schwerpunkt": str(daten.get("schwerpunkt", "")).strip(),
+        "spieler": str(daten.get("spieler", "")).strip(),
+        "tw": tw if tw in TW_OPTIONEN else "Egal",
+        "aufbau": str(daten.get("aufbau", "")).strip(),
+        "grafik": bereinige_board_skizze(daten.get("formen"), daten.get("vorlage", "Plain")),
+    }
+
+def render_pdf_import_bereich(api_key):
+    """Bereich in der Übungssammlung: PDF oder Screenshot hochladen, von der KI auslesen lassen, prüfen, speichern."""
+    with st.expander("📥 Übung aus PDF importieren (z. B. Advance Football)", expanded=False):
+        st.caption("Lade die PDF einer Übung oder einen Screenshot hoch. Die KI liest Text und Skizze aus, "
+                   "du prüfst alles und speicherst die Übung danach in deiner Sammlung.")
+        datei = st.file_uploader("PDF oder Bild der Übung:", type=list(IMPORT_DATEITYPEN.keys()), key="pdf_import_datei")
+        if datei is not None:
+            if datei.size > IMPORT_MAX_MB * 1024 * 1024:
+                st.error(f"Die Datei ist größer als {IMPORT_MAX_MB} MB. Bitte eine kleinere Datei oder einen Screenshot nehmen.")
+            elif st.button("🔍 Übung mit KI auslesen", type="primary", key="pdf_import_start"):
+                if not api_key:
+                    st.error("Für den Import wird der Gemini-Key benötigt.")
+                else:
+                    endung = datei.name.rsplit(".", 1)[-1].lower()
+                    with st.spinner("KI liest die Übung und zeichnet die Skizze nach..."):
+                        try:
+                            ergebnis = lese_uebung_aus_datei(datei.getvalue(), IMPORT_DATEITYPEN.get(endung, "application/pdf"), api_key)
+                            st.session_state["pdf_import_ergebnis"] = ergebnis
+                            st.session_state["pdf_import_nr"] = st.session_state.get("pdf_import_nr", 0) + 1
+                        except Exception as e:
+                            st.error(f"Import fehlgeschlagen: {e}")
+
+        ergebnis = st.session_state.get("pdf_import_ergebnis")
+        if not ergebnis:
+            return
+        nr = st.session_state.get("pdf_import_nr", 0)
+
+        st.markdown("---")
+        st.markdown("**Vorschau der umgewandelten Skizze:**")
+        if ergebnis.get("grafik"):
+            if datei is not None and datei.type.startswith("image/"):
+                c_orig, c_neu = st.columns(2)
+                c_orig.image(datei.getvalue(), caption="Original", use_container_width=True)
+                with c_neu:
+                    render_taktik_viewer(ergebnis["grafik"], height=400)
+            else:
+                render_taktik_viewer(ergebnis["grafik"], height=400)
+            st.caption("💡 Die KI trifft nicht jedes Detail. Kleine Korrekturen: Code unten kopieren, im Skizzenboard "
+                       "über '📂 Import' einfügen, anpassen und den neuen Code hier wieder einsetzen.")
+        else:
+            st.info("Es konnte keine Skizze übertragen werden. Du kannst sie später im Skizzenboard zeichnen.")
+
+        with st.form(f"pdf_import_form_{nr}"):
+            i_name = st.text_input("Name der Übung:", value=ergebnis.get("name", ""))
+            c_i1, c_i2 = st.columns([1, 1])
+            with c_i1:
+                i_phase = st.selectbox("Trainings-Phase:", PHASEN_NAMEN, index=PHASEN_NAMEN.index(ergebnis.get("phase", PHASEN_NAMEN[0])))
+                i_players = st.text_input("Spieleranzahl:", value=ergebnis.get("spieler", ""))
+            with c_i2:
+                i_focus = st.text_input("Schwerpunkt:", value=ergebnis.get("schwerpunkt", ""))
+                i_tw = st.selectbox("Verfügbare Torhüter (TW):", TW_OPTIONEN, index=TW_OPTIONEN.index(ergebnis.get("tw", "Egal")))
+            aufbau_text = ergebnis.get("aufbau", "")
+            if aufbau_text:
+                aufbau_text += "\n\nQuelle: Advance Football"
+            i_setup = st.text_area("Aufbau, Ablauf und Coaching-Punkte:", value=aufbau_text, height=200)
+            i_gfx = st.text_area("Taktik-Code (Skizze im Board-Format):", value=ergebnis.get("grafik", ""), height=80)
+
+            c_s1, c_s2 = st.columns([1, 1])
+            speichern = c_s1.form_submit_button("💾 Übung in Sammlung speichern", type="primary")
+            verwerfen = c_s2.form_submit_button("✖️ Import verwerfen")
+
+        if verwerfen:
+            st.session_state.pop("pdf_import_ergebnis", None)
+            st.rerun()
+        if speichern:
+            if not i_name.strip():
+                st.error("Bitte gib der Übung einen Namen!")
+            else:
+                neue_id = max([x.get("id", 0) for x in st.session_state.data["exercises"]] + [0]) + 1
+                st.session_state.data["exercises"].append({
+                    "id": neue_id,
+                    "name": i_name.strip(),
+                    "phase": i_phase,
+                    "schwerpunkt": i_focus.strip(),
+                    "spieler": i_players.strip(),
+                    "tw": i_tw,
+                    "aufbau": i_setup.strip(),
+                    "grafik": i_gfx.strip()
+                })
+                if speichere_daten(st.session_state.data):
+                    st.session_state.pop("pdf_import_ergebnis", None)
+                    st.toast("🎉 Übung importiert und gespeichert!", icon="📥")
+                st.rerun()
 
 # --- FUNKTION: BESTEHENDE ÜBUNG MIT KI ANPASSEN ---
 def render_ki_anpassen_bereich(gemini_key):
@@ -5933,6 +6148,8 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
             st.caption("💡 Lade diese Datei auf dein Handy herunter. Du kannst sie dort jederzeit im Browser öffnen – komplett ohne Internet!")
             st.write("")
         
+        render_pdf_import_bereich(gemini_key)
+
         with st.expander("➕ Eigene Übung manuell anlegen (Offline-Modus)", expanded=False):
             with st.form("neue_uebung_form"):
                 u_name = st.text_input("Name der Übung:")
