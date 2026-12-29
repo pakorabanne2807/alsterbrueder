@@ -4,3 +4,4 @@ requests
 plotly
 google-genai
 python-dotenv
+pymupdf
