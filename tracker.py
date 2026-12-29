@@ -317,6 +317,10 @@ def render_taktik_viewer(json_str, height=390):
                 if (s.type === 'dot') {{
                     drawCtx.beginPath(); drawCtx.arc(s.x, s.y, 11, 0, Math.PI * 2); drawCtx.fill();
                     drawCtx.strokeStyle = "#ffffff"; drawCtx.lineWidth = 2; drawCtx.stroke();
+                    if (s.label) {{
+                        drawCtx.font = "bold 11px Arial"; drawCtx.lineWidth = 3; drawCtx.strokeStyle = "#ffffff";
+                        drawCtx.strokeText(s.label, s.x + 8, s.y + 17); drawCtx.fillStyle = "#000000"; drawCtx.fillText(s.label, s.x + 8, s.y + 17);
+                    }}
                 }} else if (s.type === 'line' || s.type === 'dashed') {{
                     drawCtx.lineWidth = 4; drawCtx.setLineDash(s.type === 'dashed' ? [8, 6] : []);
                     drawCtx.beginPath(); drawCtx.moveTo(s.x1, s.y1); drawCtx.lineTo(s.x2, s.y2); drawCtx.stroke();
@@ -438,6 +442,10 @@ def json_zu_svg(json_str):
             if t == "dot":
                 x, y = s.get("x", 0), s.get("y", 0)
                 svg += f'<circle cx="{x}" cy="{y}" r="11" fill="{c}" stroke="#ffffff" stroke-width="2" />'
+                if s.get("label"):
+                    for stil in ('fill="#ffffff" stroke="#ffffff" stroke-width="3"', 'fill="#000000"'):
+                        svg += (f'<text x="{x+8}" y="{y+17}" font-family="Arial" font-weight="bold" font-size="11px" {stil}>'
+                                f'{esc(s.get("label"))}</text>')
             elif t in ["line", "dashed"]:
                 x1, y1, x2, y2 = s.get("x1", 0), s.get("y1", 0), s.get("x2", 0), s.get("y2", 0)
                 dash = 'stroke-dasharray="8,6"' if t == "dashed" else ""
@@ -527,6 +535,8 @@ def generiere_druck_html(einheits_titel, datum_str, phasen_liste):
             
         # Texte intelligent zusammenführen
         text_content = p.get('aufbau', '').strip()
+        if text_content and p.get('coaching', '').strip():
+            text_content += "\n\n🗣️ COACHING-PUNKTE:\n" + p.get('coaching', '').strip()
         if not text_content:
             parts = []
             if p.get('setup_text'): parts.append(f"🛠️ Aufbau: {p.get('setup_text')}")
@@ -1127,6 +1137,10 @@ def render_html5_taktikboard():
                 if (s.type === 'dot') {
                     drawCtx.beginPath(); drawCtx.arc(s.x, s.y, 11, 0, Math.PI * 2); drawCtx.fill();
                     drawCtx.strokeStyle = "#ffffff"; drawCtx.lineWidth = 2; drawCtx.stroke();
+                    if (s.label) {
+                        drawCtx.font = "bold 11px Arial"; drawCtx.lineWidth = 3; drawCtx.strokeStyle = "#ffffff";
+                        drawCtx.strokeText(s.label, s.x + 8, s.y + 17); drawCtx.fillStyle = "#000000"; drawCtx.fillText(s.label, s.x + 8, s.y + 17);
+                    }
                 } else if (s.type === 'line' || s.type === 'dashed') {
                     drawCtx.lineWidth = 4; drawCtx.setLineDash(s.type === 'dashed' ? [8, 6] : []);
                     drawCtx.beginPath(); drawCtx.moveTo(s.x1, s.y1); drawCtx.lineTo(s.x2, s.y2); drawCtx.stroke();
@@ -1791,7 +1805,7 @@ def waehle_kontext_uebungen(uebungen, thema, anzahl=6):
 def baue_uebungs_kontext(uebungen, thema):
     zeilen = []
     for u in waehle_kontext_uebungen(uebungen, thema):
-        zeilen.append(f"- {u.get('name')} [{u.get('phase', '-')}]: {kuerze_text(u.get('aufbau', ''), 300)}")
+        zeilen.append(f"- {u.get('name')} [{u.get('phase', '-')}]: {kuerze_text((u.get('aufbau', '') + ' Coaching: ' + u.get('coaching', '')) if u.get('coaching') else u.get('aufbau', ''), 300)}")
     return "\n".join(zeilen)
 
 def baue_ki_kontext_block(prinzipien, uebungen, thema):
@@ -1985,7 +1999,7 @@ def erstelle_ki_planer_prompt(anzahl_spieler, gewaehlte_phasen_bool, db_exercise
         if not aktiv:
             continue
         for ex in waehle_vorlagen_uebungen(db_exercises or [], idx, schwerpunkt):
-            inhalt = re.sub(r"\s+", " ", str(ex.get("aufbau", ""))).strip()[:350]
+            inhalt = re.sub(r"\s+", " ", str(ex.get("aufbau", "")) + (" Coaching: " + str(ex.get("coaching")) if ex.get("coaching") else "")).strip()[:400]
             vorlagen_bloecke.append(f"- {PHASEN_NAMEN[idx]} | {ex.get('name', 'Übung')} ({ex.get('spieler', '-')}): {inhalt}")
     db_kontext = "\n".join(vorlagen_bloecke) if vorlagen_bloecke else "Noch keine passenden Übungen in der Datenbank vorhanden."
 
@@ -2208,6 +2222,10 @@ IMPORT_MAX_MB = 15  # Gemini nimmt Dateien bis ca. 20 MB direkt an
 SKIZZEN_UTENSILIEN = ("ball", "cone", "pole", "minigoal", "minigoal_v", "largegoal", "largegoal_v")
 SKIZZEN_VORLAGEN = ("Plain", "EinTor", "ZweiTore")
 TW_OPTIONEN = ["Egal", "Ohne TW (0)", "1 TW", "2 TW"]
+# Halbe Breite / Höhe der Board-Elemente (für die Prüfung auf Überschneidungen)
+SKIZZEN_MASSE = {"ball": (7, 7), "cone": (11, 11), "pole": (5, 16), "minigoal": (22, 7), "minigoal_v": (7, 22),
+                 "largegoal": (47, 12), "largegoal_v": (12, 47)}
+DREH_TAUSCH = {"minigoal": "minigoal_v", "minigoal_v": "minigoal", "largegoal": "largegoal_v", "largegoal_v": "largegoal"}
 
 def _skizzen_zahl(wert, maximum):
     """Macht aus einer KI-Koordinate eine Zahl innerhalb des Feldes (0 bis maximum)."""
@@ -2216,6 +2234,85 @@ def _skizzen_zahl(wert, maximum):
     except (TypeError, ValueError):
         return None
     return round(min(max(zahl, 0), maximum), 1)
+
+def drehe_skizze_quer(formen):
+    """Dreht eine hochkant gezeichnete Skizze (380 breit x 550 hoch) um 90 Grad ins Querformat (550 x 380).
+    Oben wird links, Tore wechseln von waagerecht auf senkrecht."""
+    def punkt(x, y):
+        try:
+            return float(y), 380 - float(x)
+        except (TypeError, ValueError):
+            return None, None
+    gedreht = []
+    for s in formen or []:
+        if not isinstance(s, dict):
+            continue
+        s = dict(s)
+        for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2"), ("x0", "y0"), ("cx", "cy")):
+            if kx in s and ky in s:
+                s[kx], s[ky] = punkt(s[kx], s[ky])
+        if s.get("type") == "utensil" and s.get("uType") in DREH_TAUSCH:
+            s["uType"] = DREH_TAUSCH[s["uType"]]
+        gedreht.append(s)
+    return gedreht
+
+def _text_box(x, y, text):
+    """Fläche, die eine Board-Beschriftung belegt (fette Schrift 15 px, beginnt 10 px links vom Punkt)."""
+    breite = 9 * len(text) + 2
+    return (x - 10, y - 8, x - 10 + breite, y + 8)
+
+def _boxen_der_elemente(formen):
+    """Flächen aller Elemente außer Beschriftungen, damit Texte ihnen ausweichen können."""
+    boxen = []
+    for s in formen:
+        t = s.get("type")
+        if t == "dot":
+            boxen.append((s["x"] - 13, s["y"] - 13, s["x"] + 13, s["y"] + 13))
+            if s.get("label"):
+                boxen.append((s["x"] + 6, s["y"] + 4, s["x"] + 10 + 8 * len(s["label"]), s["y"] + 20))
+        elif t == "utensil":
+            bw, bh = SKIZZEN_MASSE.get(s["uType"], (10, 10))
+            boxen.append((s["x"] - bw, s["y"] - bh, s["x"] + bw, s["y"] + bh))
+        elif t in ("line", "dashed", "curve"):
+            # Pfeile als Kette kleiner Flächen entlang der Linie
+            if t == "curve":
+                punkte = [((1 - u) ** 2 * s["x0"] + 2 * (1 - u) * u * s["cx"] + u ** 2 * s["x2"],
+                           (1 - u) ** 2 * s["y0"] + 2 * (1 - u) * u * s["cy"] + u ** 2 * s["y2"]) for u in [i / 12 for i in range(13)]]
+            else:
+                punkte = [(s["x1"] + (s["x2"] - s["x1"]) * u, s["y1"] + (s["y2"] - s["y1"]) * u) for u in [i / 12 for i in range(13)]]
+            for px, py in punkte:
+                boxen.append((px - 4, py - 4, px + 4, py + 4))
+    return boxen
+
+def _ueberlappung(a, b):
+    breite = min(a[2], b[2]) - max(a[0], b[0])
+    hoehe = min(a[3], b[3]) - max(a[1], b[1])
+    return breite * hoehe if breite > 0 and hoehe > 0 else 0
+
+def entzerre_beschriftungen(formen):
+    """Schiebt Beschriftungen so, dass sie keine Spieler, Tore, Pfeile oder andere Texte überdecken."""
+    belegt = _boxen_der_elemente(formen)
+    versatz = [(0, 0)] + [(dx, dy) for abstand in (16, 32, 48, 64) for dx, dy in
+                          ((0, -abstand), (0, abstand), (abstand * 2, 0), (-abstand * 2, 0),
+                           (abstand * 2, -abstand), (-abstand * 2, -abstand), (abstand * 2, abstand), (-abstand * 2, abstand))]
+    for s in formen:
+        if s.get("type") != "text":
+            continue
+        beste, beste_wert = None, None
+        for dx, dy in versatz:
+            x, y = s["x"] + dx, s["y"] + dy
+            box = _text_box(x, y, s["text"])
+            if box[0] < 2 or box[1] < 2 or box[2] > 548 or box[3] > 378:
+                continue
+            wert = sum(_ueberlappung(box, b) for b in belegt)
+            if beste_wert is None or wert < beste_wert:
+                beste, beste_wert = (x, y), wert
+            if wert == 0:
+                break
+        if beste:
+            s["x"], s["y"] = round(beste[0], 1), round(beste[1], 1)
+        belegt.append(_text_box(s["x"], s["y"], s["text"]))
+    return formen
 
 def bereinige_board_skizze(formen, vorlage="Plain"):
     """Behält nur gültige Skizzen-Elemente mit Koordinaten im Feld und gibt den Board-Code (JSON-Text) zurück."""
@@ -2230,7 +2327,11 @@ def bereinige_board_skizze(formen, vorlage="Plain"):
         if typ == "dot":
             x, y = _skizzen_zahl(s.get("x"), 550), _skizzen_zahl(s.get("y"), 380)
             if x is not None and y is not None:
-                sauber.append({"type": "dot", "x": x, "y": y, "color": farbe})
+                punkt = {"type": "dot", "x": x, "y": y, "color": farbe}
+                label = re.sub(r"[<>]", "", str(s.get("label", "") or "")).strip()[:3]
+                if label:
+                    punkt["label"] = label
+                sauber.append(punkt)
         elif typ in ("line", "dashed"):
             werte = [_skizzen_zahl(s.get(k), 550 if k.startswith("x") else 380) for k in ("x1", "y1", "x2", "y2")]
             if None not in werte:
@@ -2242,7 +2343,7 @@ def bereinige_board_skizze(formen, vorlage="Plain"):
                                "x2": werte[4], "y2": werte[5], "color": farbe})
         elif typ == "text":
             x, y = _skizzen_zahl(s.get("x"), 550), _skizzen_zahl(s.get("y"), 380)
-            text = re.sub(r"[<>]", "", str(s.get("text", "")))[:40]
+            text = re.sub(r"[<>]", "", str(s.get("text", ""))).replace("\n", " ")[:30]
             if x is not None and y is not None and text.strip():
                 sauber.append({"type": "text", "x": x, "y": y, "text": text, "color": farbe})
         elif typ == "utensil" and s.get("uType") in SKIZZEN_UTENSILIEN:
@@ -2251,12 +2352,50 @@ def bereinige_board_skizze(formen, vorlage="Plain"):
                 sauber.append({"type": "utensil", "uType": s["uType"], "x": x, "y": y, "color": farbe})
     if not sauber:
         return ""
+    entzerre_beschriftungen(sauber)
     vorlage = vorlage if vorlage in SKIZZEN_VORLAGEN else "Plain"
     sauber.append({"type": "meta", "template": vorlage})
     return json.dumps(sauber, ensure_ascii=False, separators=(",", ":"))
 
+def zaehle_skizze(formen):
+    """Zählt die gezeichneten Elemente, um sie mit dem Bestand zu vergleichen, den die KI vorher gezählt hat."""
+    formen = [s for s in (formen or []) if isinstance(s, dict)]
+    def utensil(*arten):
+        return sum(1 for s in formen if s.get("type") == "utensil" and s.get("uType") in arten)
+    return {
+        "grosse_tore": utensil("largegoal", "largegoal_v"),
+        "minitore": utensil("minigoal", "minigoal_v"),
+        "spieler": sum(1 for s in formen if s.get("type") == "dot"),
+        "pfeile": sum(1 for s in formen if s.get("type") in ("line", "dashed", "curve")),
+    }
+
+SKIZZEN_PRUEF_NAMEN = {"grosse_tore": "große Tore", "minitore": "Minitore", "spieler": "Spieler (inkl. TW und Trainer)", "pfeile": "Pfeile"}
+
+def vergleiche_mit_bestand(bestand, formen):
+    """Liste der Abweichungen zwischen gezähltem Bestand und gezeichneter Skizze."""
+    gezeichnet = zaehle_skizze(formen)
+    abweichungen = []
+    for schluessel, name in SKIZZEN_PRUEF_NAMEN.items():
+        try:
+            soll = int((bestand or {}).get(schluessel, gezeichnet[schluessel]))
+        except (TypeError, ValueError):
+            continue
+        if soll != gezeichnet[schluessel]:
+            abweichungen.append(f"{name}: {soll} gezählt, aber {gezeichnet[schluessel]} gezeichnet")
+    return abweichungen
+
+def _frage_uebung_ab(prompt, datei, api_key):
+    raw_text = get_gemini_json_text(prompt, api_key, datei=datei)
+    daten = json.loads(extract_json_array(raw_text))
+    if isinstance(daten, list):
+        daten = next((d for d in daten if isinstance(d, dict) and d.get("name")), daten[0] if daten else {})
+    if not isinstance(daten, dict):
+        raise ValueError("Die KI hat keine lesbare Übung zurückgegeben.")
+    return daten
+
 def lese_uebung_aus_datei(datei_bytes, mime_type, api_key):
-    """Lässt Gemini eine Übung (PDF oder Bild) auslesen und die Skizze ins Skizzenboard-Format übertragen."""
+    """Lässt Gemini eine Übung (PDF oder Bild) auslesen und die Skizze ins Skizzenboard-Format übertragen.
+    Die KI zählt erst alle Elemente und zeichnet dann. Passt die Zeichnung nicht zur Zählung, gibt es einen zweiten Versuch."""
     phasen_liste = ", ".join(f'"{p}"' for p in PHASEN_NAMEN)
     prompt = f"""
 Du bekommst die Beschreibung einer Fußball-Übung (PDF oder Bild, z. B. von Advance Football) für eine U13-Mannschaft.
@@ -2267,51 +2406,81 @@ Lies die Übung aus und gib AUSSCHLIESSLICH ein JSON-Objekt in diesem Format zur
   "schwerpunkt": "kurzer Schwerpunkt, z. B. Passspiel unter Druck",
   "spieler": "Spieleranzahl, z. B. 8-12 Spieler",
   "tw": einer dieser Werte: "Egal", "Ohne TW (0)", "1 TW", "2 TW",
-  "aufbau": "Text, siehe AUFBAU-TEXT unten",
-  "vorlage": "Plain",
+  "aufbau": "Ablauf und Variationen, siehe TEXTE unten",
+  "coaching": "Coaching-Punkte, siehe TEXTE unten",
+  "bestand": {{"grosse_tore": 0, "minitore": 0, "spieler": 0, "pfeile": 0, "huetchen": 0, "baelle": 0}},
+  "ausrichtung": "quer" oder "hoch",
   "formen": [ ... Skizzen-Elemente, siehe unten ... ]
 }}
 
-AUFBAU-TEXT:
-- Übernimm Ablauf, Coaching, Anpassungen und Variationen auf Deutsch, jeweils mit Überschrift (z. B. "ABLAUF:") und Spiegelstrichen.
-- Nenne die Feldmaße aus der Skizze (z. B. "Feld: 20-25 m x 12-18 m").
-- Erste Zeile: "Skizze: X = gelb, O = rot" (bei weiteren Teams auch deren Farben), damit die Bezeichnungen im Text zur Skizze passen.
+TEXTE:
+- "aufbau": Ablauf, Anpassungen und Variationen auf Deutsch, jeweils mit Überschrift (z. B. "ABLAUF:") und Spiegelstrichen.
+  Erste Zeile: "Skizze: X = gelb, O = rot" (bei weiteren Teams auch deren Farben), damit die Bezeichnungen im Text zur Skizze passen.
+  Zweite Zeile: die Feldmaße aus der Skizze (z. B. "Feld: 20-25 m x 12-18 m").
+- "coaching": nur die Coaching-Punkte aus dem Abschnitt COACHING, als Spiegelstriche. Gibt es keinen Abschnitt COACHING,
+  formuliere 2 bis 3 kurze Coaching-Punkte passend zum Ablauf.
 - Lass Copyright-Hinweis, QR-Code, Logo und Seitenzahlen weg.
 - Unser Platz: Viertelfeld, max. 2 Jugendtore, 4 Minitore, Hütchen und Stangen. Braucht die Übung mehr Tore oder ein
   größeres Feld, schreib am Ende eine Zeile "HINWEIS:" mit einem kurzen Vorschlag zur Anpassung.
 
-SKIZZE ÜBERTRAGEN:
-Zeichne die Skizze aus der Datei möglichst genau mit den Elementen unten nach.
-- Das Board ist 550 x 380 Punkte groß, x geht nach rechts, y nach unten. Behalte oben und unten der Vorlage bei
-  (Tore oben bleiben oben) und strecke die Skizze in der Breite, nicht drehen.
-- Das Spielfeld der Vorlage (meist gestrichelte Außenlinie) kommt auf x=70 bis 480 und y=45 bis 335. Markiere seine 4 Ecken mit Hütchen.
-- Spieler, Bälle und Trainer außerhalb des Feldes (z. B. Warteschlangen) kommen in den Rand daneben, aber innerhalb von x=10 bis 540 und y=10 bis 372.
+SCHRITT 1 – BESTAND ZÄHLEN (vor dem Zeichnen):
+Geh die Skizze systematisch durch: erst die obere Kante, dann das Feld Zeile für Zeile, dann die untere Kante, dann links und rechts außerhalb.
+Zähle dabei in "bestand":
+- grosse_tore: große Tore (Rechteck/Bügel mit Torlinie, oft mit "TW" daneben). Auch Tore in der Feldmitte, Rücken an Rücken stehende Tore zählen einzeln.
+- minitore: kleine Tore (kleine Bügel), oft paarweise an den Grundlinien.
+- spieler: alle Spielersymbole (X, O, Rauten, Quadrate, Sechsecke) plus Torhüter (TW) plus Trainer (TR).
+- pfeile: alle Pfeile und Wellenlinien mit Pfeilspitze.
+- huetchen, baelle: Dreiecke und Bälle.
+Achte besonders auf Tore an allen vier Seiten und in der Mitte. Ein übersehenes Tor macht die Übung unbrauchbar.
+
+SCHRITT 2 – SKIZZE ZEICHNEN:
+Zeichne GENAU die gezählten Elemente, nicht mehr und nicht weniger. Prüfe am Ende, ob die Anzahl in "formen" zum "bestand" passt.
+- Ist das Spielfeld der Vorlage höher als breit: "ausrichtung": "hoch". Zeichne dann auf ein Board, das 380 breit und 550 hoch ist,
+  das Spielfeld (meist gestrichelte Außenlinie) liegt bei x=45 bis 335 und y=70 bis 480. Die App dreht die Skizze danach selbst ins Querformat.
+- Ist es breiter als hoch: "ausrichtung": "quer". Board 550 breit und 380 hoch, Spielfeld bei x=70 bis 480 und y=45 bis 335.
+- x geht nach rechts, y nach unten. Behalte die Lage aller Elemente zueinander genau bei (oben bleibt oben).
+- Markiere die 4 Ecken des Spielfeldes mit Hütchen (die zählen nicht zum Bestand).
+- Spieler, Bälle und Trainer außerhalb des Feldes (z. B. Warteschlangen) kommen in den Rand daneben, mindestens 12 Punkte vom Board-Rand entfernt.
 - Zonen- oder Startlinien ohne Pfeil (z. B. rote gestrichelte Linien) markierst du mit Hütchen an beiden Enden, KEINE Linie zeichnen,
   denn Linien bekommen im Board automatisch eine Pfeilspitze.
-- Nimm immer "vorlage": "Plain" und setze alle Tore selbst als Elemente an ihre Position.
+- Setze alle Tore selbst als Elemente an ihre Position.
 Erlaubte Elemente (Farben als #rrggbb):
-- Spieler: {{"type": "dot", "x": 100, "y": 200, "color": "#facc15"}}
+- Spieler: {{"type": "dot", "x": 100, "y": 200, "color": "#facc15", "label": "1"}}
+  "label" ist die kleine Nummer (Index) am Spieler, z. B. "1" für X1 oder O1, "TW" beim Torwart, "TR" beim Trainer. Ohne Nummer: "label" weglassen.
   Farben: X / Kreuze = gelb #facc15, O / Kreise = rot #ef4444, Torwart (TW) = schwarz #000000,
   weitere Teams (Raute, Quadrat, Sechseck ...) = orange #f97316, blau #3b82f6, braun #92400e, Trainer (TR) = weiß #ffffff
-- Spielernummer oder Kürzel (z. B. "1", "TW", "TR"): {{"type": "text", "x": Spieler-x + 20, "y": Spieler-y - 10, "text": "1", "color": "#000000"}}
 - Ball (schwarze Punkte in der Vorlage): {{"type": "utensil", "uType": "ball", "x": 110, "y": 205}}
 - Hütchen (Dreiecke in der Vorlage): {{"type": "utensil", "uType": "cone", "x": 60, "y": 60}}
 - Stange: {{"type": "utensil", "uType": "pole", "x": 200, "y": 150}}
-- Minitor (kleines Tor, ca. 40 Punkte breit): uType "minigoal" (waagerecht) oder "minigoal_v" (senkrecht)
-- Großes Tor (ca. 90 Punkte breit): uType "largegoal" (waagerecht) oder "largegoal_v" (senkrecht)
+- Minitor (ca. 40 Punkte breit): uType "minigoal" (Öffnung nach oben oder unten) oder "minigoal_v" (Öffnung nach links oder rechts)
+- Großes Tor (ca. 90 Punkte breit): uType "largegoal" (Öffnung nach oben oder unten) oder "largegoal_v" (Öffnung nach links oder rechts)
 - Pass / Ballweg (durchgezogener oder gepunkteter Pfeil): {{"type": "line", "x1": 100, "y1": 200, "x2": 250, "y2": 120, "color": "#ffffff"}}
 - Laufweg ohne Ball (gestrichelter Pfeil): {{"type": "dashed", "x1": ..., "y1": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
 - Dribbling (Wellenlinie mit Pfeil): {{"type": "curve", "x0": ..., "y0": ..., "cx": ..., "cy": ..., "x2": ..., "y2": ..., "color": "#ffffff"}} (cx/cy = Kontrollpunkt der Kurve, leicht seitlich versetzt)
-- Feldmaße als Beschriftung am Rand, alle Beschriftungen mit y zwischen 15 und 360 (z. B. "20-25 m"): {{"type": "text", "x": ..., "y": ..., "text": "20-25 m", "color": "#000000"}}
+- Beschriftung, nur für Feldmaße (z. B. "20-25 m"), außen neben das Spielfeld: {{"type": "text", "x": ..., "y": ..., "text": "20-25 m", "color": "#000000"}}
+  Keine weiteren Texte, Spielernummern gehören ins "label". Die App schiebt Beschriftungen automatisch frei, falls sie etwas überdecken.
 Höchstens 100 Elemente. Gibt es keine Skizze, lass "formen" leer.
 """
     datei = {"mime_type": mime_type, "data": base64.b64encode(datei_bytes).decode("ascii")}
-    raw_text = get_gemini_json_text(prompt, api_key, datei=datei)
-    daten = json.loads(extract_json_array(raw_text))
-    if isinstance(daten, list):
-        daten = next((d for d in daten if isinstance(d, dict) and d.get("name")), daten[0] if daten else {})
-    if not isinstance(daten, dict):
-        raise ValueError("Die KI hat keine lesbare Übung zurückgegeben.")
+    daten = _frage_uebung_ab(prompt, datei, api_key)
+    abweichungen = vergleiche_mit_bestand(daten.get("bestand"), daten.get("formen"))
+
+    # Zweiter Versuch, wenn Zeichnung und Zählung nicht zusammenpassen (z. B. ein Tor fehlt)
+    if abweichungen:
+        korrektur = (prompt + "\n\nKORREKTUR: In deinem ersten Versuch passte die Skizze nicht zum Bestand:\n- "
+                     + "\n- ".join(abweichungen)
+                     + "\nSieh dir die Skizze in der Datei noch einmal genau an, zähle neu und gib das vollständige JSON erneut aus.")
+        try:
+            daten2 = _frage_uebung_ab(korrektur, datei, api_key)
+            abweichungen2 = vergleiche_mit_bestand(daten2.get("bestand"), daten2.get("formen"))
+            if len(abweichungen2) <= len(abweichungen):
+                daten, abweichungen = daten2, abweichungen2
+        except Exception:
+            pass  # erster Versuch bleibt bestehen
+
+    formen = daten.get("formen") or []
+    if str(daten.get("ausrichtung", "")).lower().startswith("hoch"):
+        formen = drehe_skizze_quer(formen)
     phase = daten.get("phase", "")
     tw = daten.get("tw", "Egal")
     return {
@@ -2321,7 +2490,9 @@ Höchstens 100 Elemente. Gibt es keine Skizze, lass "formen" leer.
         "spieler": str(daten.get("spieler", "")).strip(),
         "tw": tw if tw in TW_OPTIONEN else "Egal",
         "aufbau": str(daten.get("aufbau", "")).strip(),
-        "grafik": bereinige_board_skizze(daten.get("formen"), daten.get("vorlage", "Plain")),
+        "coaching": str(daten.get("coaching", "")).strip(),
+        "grafik": bereinige_board_skizze(formen, "Plain"),
+        "warnungen": abweichungen,
     }
 
 def render_pdf_import_bereich(api_key):
@@ -2353,6 +2524,9 @@ def render_pdf_import_bereich(api_key):
 
         st.markdown("---")
         st.markdown("**Vorschau der umgewandelten Skizze:**")
+        if ergebnis.get("warnungen"):
+            st.warning("⚠️ Die Skizze passt evtl. nicht ganz zur Vorlage (auch nach einem zweiten Versuch der KI):\n- "
+                       + "\n- ".join(ergebnis["warnungen"]) + "\n\nBitte mit dem Original vergleichen und im Skizzenboard ergänzen.")
         if ergebnis.get("grafik"):
             if datei is not None and datei.type.startswith("image/"):
                 c_orig, c_neu = st.columns(2)
@@ -2378,7 +2552,8 @@ def render_pdf_import_bereich(api_key):
             aufbau_text = ergebnis.get("aufbau", "")
             if aufbau_text:
                 aufbau_text += "\n\nQuelle: Advance Football"
-            i_setup = st.text_area("Aufbau, Ablauf und Coaching-Punkte:", value=aufbau_text, height=200)
+            i_setup = st.text_area("Ablauf und Variationen:", value=aufbau_text, height=200)
+            i_coaching = st.text_area("Coaching-Punkte:", value=ergebnis.get("coaching", ""), height=120)
             i_gfx = st.text_area("Taktik-Code (Skizze im Board-Format):", value=ergebnis.get("grafik", ""), height=80)
 
             c_s1, c_s2 = st.columns([1, 1])
@@ -2401,6 +2576,7 @@ def render_pdf_import_bereich(api_key):
                     "spieler": i_players.strip(),
                     "tw": i_tw,
                     "aufbau": i_setup.strip(),
+                    "coaching": i_coaching.strip(),
                     "grafik": i_gfx.strip()
                 })
                 if speichere_daten(st.session_state.data):
@@ -2437,6 +2613,7 @@ URSPRÜNGLICHE ÜBUNG:
 - Name: {selected_ex.get('name')}
 - Phase: {selected_ex.get('phase')}
 - Aufbau/Ablauf: {selected_ex.get('aufbau')}
+- Coaching-Punkte: {selected_ex.get('coaching', '-')}
 
 WUNSCH DES TRAINERS:
 "{aenderungswunsch}"
@@ -2447,7 +2624,8 @@ Gib ausschließlich das Ergebnis im folgenden JSON-Format zurück:
   "phase": "{selected_ex.get('phase')}",
   "schwerpunkt": "{selected_ex.get('schwerpunkt')}",
   "spieler": "Spieleranzahl",
-  "aufbau": "Neuer Aufbau, Ablauf und Coaching-Punkte..."
+  "aufbau": "Neuer Aufbau und Ablauf...",
+  "coaching": "Coaching-Punkte..."
 }}
 """
                 try:
@@ -6084,7 +6262,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                         # SPEICHERKNOPF MIT DYNAMISCHEM SPIELER-BEREICH
                         if st.button(f"💾 In Übungs-Datenbank speichern", key=f"save_ex_{idx}_{ph.get('exercise_name')}"):
                             neue_id = max([x.get("id", 0) for x in st.session_state.data["exercises"]] + [0]) + 1
-                            full_aufbau = f"🛠️ AUFBAU:\n{ph.get('setup_text', '')}\n\n🏃‍♂️ ABLAUF:\n{ph.get('flow_text', '')}\n\n🗣️ COACHING:\n{ph.get('coaching_points', '')}"
+                            full_aufbau = f"🛠️ AUFBAU:\n{ph.get('setup_text', '')}\n\n🏃‍♂️ ABLAUF:\n{ph.get('flow_text', '')}"
                             
                             p_num = ph.get('phase_num', idx+1)
                             p_title_str = PHASEN_NAMEN[p_num - 1] if 1 <= p_num <= 5 else PHASEN_NAMEN[idx]
@@ -6096,6 +6274,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                                 "schwerpunkt": "Viertelfeld / KI-Generiert",
                                 "spieler": ph.get('spieler_bereich', f"{anzahl_sp} Spieler"),
                                 "aufbau": full_aufbau,
+                                "coaching": str(ph.get('coaching_points', '')).strip(),
                                 "grafik": ph.get("svg_code", "")
                             })
                             if speichere_daten(st.session_state.data):
@@ -6161,7 +6340,8 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                     u_focus = st.text_input("Schwerpunkt / Tag (z. B. 'Gegenpressing'):")
                     u_tw = st.selectbox("Verfügbare Torhüter (TW):", ["Egal", "Ohne TW (0)", "1 TW", "2 TW"])
                     
-                u_setup = st.text_area("Aufbau, Ablauf und Coaching-Punkte:", height=120)
+                u_setup = st.text_area("Ablauf und Variationen:", height=120)
+                u_coaching = st.text_area("Coaching-Punkte:", height=90)
                 u_gfx = st.text_area("Taktik-Code / SVG Skizze (Optional, aus Taktikboard kopierbar):", height=80)
                 
                 if st.form_submit_button("💾 Übung lokal speichern", type="primary"):
@@ -6177,6 +6357,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                             "spieler": u_players.strip(), 
                             "tw": u_tw,
                             "aufbau": u_setup.strip(), 
+                            "coaching": u_coaching.strip(),
                             "grafik": u_gfx.strip()
                         }
                         st.session_state.data["exercises"].append(neue_uebung)
@@ -6264,7 +6445,8 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                         tw_idx = tw_options.index(cur_tw) if cur_tw in tw_options else 0
                         e_tw = st.selectbox("Torhüter-Anforderung:", tw_options, index=tw_idx)
                         
-                        e_aufbau = st.text_area("Aufbau, Ablauf & Regeln:", value=ex.get("aufbau", ""), height=150)
+                        e_aufbau = st.text_area("Ablauf und Variationen:", value=ex.get("aufbau", ""), height=150)
+                        e_coaching = st.text_area("Coaching-Punkte:", value=ex.get("coaching", ""), height=100)
                         e_grafik = st.text_area("Taktik-Code (Füge hier SVG oder Board-Export ein):", value=ex.get("grafik", ""), height=80)
                         
                         btn_c1, btn_c2 = st.columns([1, 1])
@@ -6278,6 +6460,8 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                             ex["spieler"] = e_players.strip()
                             ex["tw"] = e_tw
                             ex["aufbau"] = e_aufbau.strip()
+                            if e_coaching.strip() or "coaching" in ex:
+                                ex["coaching"] = e_coaching.strip()
                             ex["grafik"] = e_grafik.strip()
                             if speichere_daten(st.session_state.data):
                                 st.toast("🎉 Übung erfolgreich aktualisiert!", icon="✏️")
