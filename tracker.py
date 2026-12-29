@@ -2314,6 +2314,30 @@ def entzerre_beschriftungen(formen):
         belegt.append(_text_box(s["x"], s["y"], s["text"]))
     return formen
 
+def entzerre_spieler(formen, mindestabstand=24):
+    """Schiebt Spieler auseinander, die sich nach dem Umrechnen überdecken (z. B. in Warteschlangen)."""
+    punkte = [s for s in formen if s.get("type") == "dot"]
+    for _ in range(40):
+        bewegt = False
+        for i, a in enumerate(punkte):
+            for b in punkte[i + 1:]:
+                dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+                abstand = (dx * dx + dy * dy) ** 0.5
+                if abstand < mindestabstand:
+                    if abstand < 0.5:
+                        dx, dy, abstand = 1.0, 0.3, 1.04
+                    schub = (mindestabstand - abstand) / 2 + 0.5
+                    ux, uy = dx / abstand, dy / abstand
+                    a["x"], a["y"] = a["x"] - ux * schub, a["y"] - uy * schub
+                    b["x"], b["y"] = b["x"] + ux * schub, b["y"] + uy * schub
+                    for p in (a, b):
+                        p["x"] = round(min(max(p["x"], 12), 538), 1)
+                        p["y"] = round(min(max(p["y"], 12), 368), 1)
+                    bewegt = True
+        if not bewegt:
+            break
+    return formen
+
 def bereinige_board_skizze(formen, vorlage="Plain"):
     """Behält nur gültige Skizzen-Elemente mit Koordinaten im Feld und gibt den Board-Code (JSON-Text) zurück."""
     sauber = []
@@ -2352,6 +2376,7 @@ def bereinige_board_skizze(formen, vorlage="Plain"):
                 sauber.append({"type": "utensil", "uType": s["uType"], "x": x, "y": y, "color": farbe})
     if not sauber:
         return ""
+    entzerre_spieler(sauber)
     entzerre_beschriftungen(sauber)
     vorlage = vorlage if vorlage in SKIZZEN_VORLAGEN else "Plain"
     sauber.append({"type": "meta", "template": vorlage})
@@ -2383,6 +2408,165 @@ def vergleiche_mit_bestand(bestand, formen):
         if soll != gezeichnet[schluessel]:
             abweichungen.append(f"{name}: {soll} gezählt, aber {gezeichnet[schluessel]} gezeichnet")
     return abweichungen
+
+def _pdf_farbe_zu_team(farbe):
+    """Ordnet eine Strichfarbe aus der PDF einer Spielerfarbe im Board zu."""
+    r, g, b = (list(farbe) + [0, 0, 0])[:3]
+    if r > 0.8 and g < 0.35 and b < 0.35:
+        return "#ef4444"   # rot (O)
+    if r > 0.85 and 0.45 <= g <= 0.85 and b < 0.45:
+        return "#f97316"   # orange
+    if b > 0.6 and r < 0.4:
+        return "#3b82f6"   # blau
+    if 0.25 <= r <= 0.6 and g < r and b < g + 0.05:
+        return "#92400e"   # braun
+    return "#ffffff"
+
+def lese_pdf_skizze(datei_bytes):
+    """Liest die Skizze einer PDF direkt aus der Vektorgrafik: Feld, Tore, Spieler, Hütchen, Bälle, Nummern und Maße.
+    Gibt None zurück, wenn pymupdf fehlt oder die Skizze nur als Bild in der PDF steckt (dann übernimmt die KI)."""
+    try:
+        import pymupdf
+    except ImportError:
+        try:
+            import fitz as pymupdf
+        except ImportError:
+            return None
+    try:
+        seite = pymupdf.open(stream=datei_bytes, filetype="pdf")[0]
+        zeichnungen = seite.get_drawings()
+        textteile = [s for b in seite.get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]]
+    except Exception:
+        return None
+
+    def ist_grau_schwarz(f):
+        return f is not None and max(f[:3]) - min(f[:3]) < 0.08 and max(f[:3]) < 0.6
+
+    # 1. Spielfeld: lange schwarze gestrichelte Linien der Außenlinie
+    feldlinien = [z["rect"] for z in zeichnungen
+                  if "".join(i[0] for i in z["items"]) == "l" and ist_grau_schwarz(z.get("color"))
+                  and str(z.get("dashes", "[]")).strip()[:2] not in ("[]", "")
+                  and max(z["rect"].width, z["rect"].height) > 60]
+    if len(feldlinien) < 2:
+        return None
+    fx0, fy0 = min(r.x0 for r in feldlinien), min(r.y0 for r in feldlinien)
+    fx1, fy1 = max(r.x1 for r in feldlinien), max(r.y1 for r in feldlinien)
+    if fx1 - fx0 < 40 or fy1 - fy0 < 40:
+        return None
+    rand = 0.25 * max(fx1 - fx0, fy1 - fy0)
+
+    def in_skizze(x, y):
+        return fx0 - rand <= x <= fx1 + rand and fy0 - rand <= y <= fy1 + rand
+
+    hoch = (fy1 - fy0) > (fx1 - fx0)
+    if hoch:   # Board hochkant 380 x 550, wird später gedreht
+        bw, bh, ziel = 380, 550, (45, 70, 335, 480)
+    else:
+        bw, bh, ziel = 550, 380, (80, 75, 470, 305)
+
+    def board(x, y):
+        bx = ziel[0] + (x - fx0) / (fx1 - fx0) * (ziel[2] - ziel[0])
+        by = ziel[1] + (y - fy0) / (fy1 - fy0) * (ziel[3] - ziel[1])
+        return round(min(max(bx, 12), bw - 12), 1), round(min(max(by, 12), bh - 12), 1)
+
+    tore, huetchen, spieler, baelle = [], [], [], []
+
+    def neu(liste, x, y, abstand=3):
+        return not any(abs(x - e[0]) < abstand and abs(y - e[1]) < abstand for e in liste)
+
+    for z in zeichnungen:
+        r = z["rect"]
+        typ = "".join(i[0] for i in z["items"])
+        strich, fuellung = z.get("color"), z.get("fill")
+        cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+        if not in_skizze(cx, cy):
+            continue
+        gross, klein = max(r.width, r.height), min(r.width, r.height)
+        # Tore: schwarze Rechtecke ohne Füllung
+        if typ == "re" and ist_grau_schwarz(strich) and not fuellung and gross >= 25 and klein >= 10:
+            tore.append((cx, cy, r.width >= r.height, gross > 50))
+        # Hütchen: kleine Dreiecke MIT Rand (Pfeilspitzen haben keinen Rand)
+        elif typ in ("lll", "lcl") and strich and 6 <= r.width <= 9 and 5 <= r.height <= 7:
+            if neu(huetchen, cx, cy):
+                huetchen.append((cx, cy))
+        # Bälle: kleine schwarze gefüllte Kreise
+        elif typ.startswith("cccc") and ist_grau_schwarz(fuellung) and gross <= 6:
+            if neu(baelle, cx, cy):
+                baelle.append((cx, cy))
+        # Spieler X: graue Kreuze aus zwei Linien
+        elif typ == "l" and ist_grau_schwarz(strich) and 7 <= r.width <= 13 and 7 <= r.height <= 13:
+            if neu(spieler, cx, cy):
+                spieler.append((cx, cy, "#facc15"))
+        # Weitere Spieler: farbige Umrisse ohne Füllung (Kreise, Rauten, Quadrate, Sechsecke)
+        elif strich and not ist_grau_schwarz(strich) and typ not in ("l", "lll", "lcl") \
+                and (not fuellung or min(fuellung[:3]) > 0.95) and 8 <= gross <= 18:
+            if neu(spieler, cx, cy, 5):
+                spieler.append((cx, cy, _pdf_farbe_zu_team(strich)))
+
+    # Torhüter und Trainer stehen in der PDF als Text "TW" / "TR"
+    beschriftet = []
+    for s in textteile:
+        text = s["text"].strip()
+        x0, y0, x1, y1 = s["bbox"]
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        if text in ("TW", "TR") and in_skizze(cx, cy):
+            spieler.append((cx, cy, "#000000" if text == "TW" else "#ffffff"))
+            beschriftet.append((len(spieler) - 1, text))
+
+    # Nummern (kleine Ziffern) dem nächsten Spieler als Index zuordnen
+    labels = {i: t for i, t in beschriftet}
+    for s in textteile:
+        text = s["text"].strip()
+        x0, y0, x1, y1 = s["bbox"]
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        if re.fullmatch(r"\d{1,2}", text) and s["size"] <= 13 and in_skizze(cx, cy) and spieler:
+            abst, idx = min(((cx - p[0]) ** 2 + (cy - p[1]) ** 2, i) for i, p in enumerate(spieler))
+            if abst <= 20 ** 2:
+                labels[idx] = (labels.get(idx, "") if labels.get(idx) in ("TW", "TR") else "") + text
+
+    formen = []
+    for cx, cy, quer, gross_tor in tore:
+        x, y = board(cx, cy)
+        art = ("largegoal" if gross_tor else "minigoal") + ("" if quer else "_v")
+        formen.append({"type": "utensil", "uType": art, "x": x, "y": y})
+    for cx, cy in huetchen:
+        x, y = board(cx, cy)
+        formen.append({"type": "utensil", "uType": "cone", "x": x, "y": y})
+    for ecke in ((fx0, fy0), (fx1, fy0), (fx0, fy1), (fx1, fy1)):
+        x, y = board(*ecke)
+        if all(abs(x - f["x"]) > 12 or abs(y - f["y"]) > 12 for f in formen if f["uType"] == "cone"):
+            formen.append({"type": "utensil", "uType": "cone", "x": x, "y": y})
+    for cx, cy in baelle:
+        x, y = board(cx, cy)
+        formen.append({"type": "utensil", "uType": "ball", "x": x, "y": y})
+    for i, (cx, cy, farbe) in enumerate(spieler):
+        x, y = board(cx, cy)
+        punkt = {"type": "dot", "x": x, "y": y, "color": farbe}
+        if labels.get(i):
+            punkt["label"] = labels[i][:3]
+        formen.append(punkt)
+
+    # Feldmaße (z. B. "20-25 m") als Beschriftung am Feldrand
+    masse = [s["text"].strip() for s in textteile
+             if re.fullmatch(r"\d+\s*(-\s*\d+)?\s*m", s["text"].strip()) and in_skizze(*((s["bbox"][0] + s["bbox"][2]) / 2, (s["bbox"][1] + s["bbox"][3]) / 2))]
+    if masse:
+        x, y = board((fx0 + fx1) / 2, fy0)
+        formen.append({"type": "text", "x": x, "y": max(y - 22, 15), "text": " x ".join(masse[:2]), "color": "#000000"})
+
+    return {"hoch": hoch, "breite": bw, "hoehe": bh, "formen": formen,
+            "anzahl": {"grosse_tore": sum(1 for t in tore if t[3]), "minitore": sum(1 for t in tore if not t[3]),
+                       "spieler": len(spieler), "huetchen": len(huetchen), "baelle": len(baelle)}}
+
+def pymupdf_verfuegbar():
+    try:
+        import pymupdf  # noqa: F401
+        return True
+    except ImportError:
+        try:
+            import fitz  # noqa: F401
+            return True
+        except ImportError:
+            return False
 
 def _frage_uebung_ab(prompt, datei, api_key):
     raw_text = get_gemini_json_text(prompt, api_key, datei=datei)
@@ -2423,6 +2607,8 @@ TEXTE:
 - Unser Platz: Viertelfeld, max. 2 Jugendtore, 4 Minitore, Hütchen und Stangen. Braucht die Übung mehr Tore oder ein
   größeres Feld, schreib am Ende eine Zeile "HINWEIS:" mit einem kurzen Vorschlag zur Anpassung.
 
+"""
+    prompt_ki_skizze = f"""
 SCHRITT 1 – BESTAND ZÄHLEN (vor dem Zeichnen):
 Geh die Skizze systematisch durch: erst die obere Kante, dann das Feld Zeile für Zeile, dann die untere Kante, dann links und rechts außerhalb.
 Zähle dabei in "bestand":
@@ -2437,7 +2623,7 @@ SCHRITT 2 – SKIZZE ZEICHNEN:
 Zeichne GENAU die gezählten Elemente, nicht mehr und nicht weniger. Prüfe am Ende, ob die Anzahl in "formen" zum "bestand" passt.
 - Ist das Spielfeld der Vorlage höher als breit: "ausrichtung": "hoch". Zeichne dann auf ein Board, das 380 breit und 550 hoch ist,
   das Spielfeld (meist gestrichelte Außenlinie) liegt bei x=45 bis 335 und y=70 bis 480. Die App dreht die Skizze danach selbst ins Querformat.
-- Ist es breiter als hoch: "ausrichtung": "quer". Board 550 breit und 380 hoch, Spielfeld bei x=70 bis 480 und y=45 bis 335.
+- Ist es breiter als hoch: "ausrichtung": "quer". Board 550 breit und 380 hoch, Spielfeld bei x=80 bis 470 und y=75 bis 305.
 - x geht nach rechts, y nach unten. Behalte die Lage aller Elemente zueinander genau bei (oben bleibt oben).
 - Markiere die 4 Ecken des Spielfeldes mit Hütchen (die zählen nicht zum Bestand).
 - Spieler, Bälle und Trainer außerhalb des Feldes (z. B. Warteschlangen) kommen in den Rand daneben, mindestens 12 Punkte vom Board-Rand entfernt.
@@ -2462,6 +2648,32 @@ Erlaubte Elemente (Farben als #rrggbb):
 Höchstens 100 Elemente. Gibt es keine Skizze, lass "formen" leer.
 """
     datei = {"mime_type": mime_type, "data": base64.b64encode(datei_bytes).decode("ascii")}
+
+    # Weg A: Vektor-PDF -> Tore, Spieler, Hütchen und Bälle exakt aus der PDF, die KI ergänzt nur die Pfeile
+    vektor = lese_pdf_skizze(datei_bytes) if mime_type == "application/pdf" else None
+    if vektor:
+        elemente = json.dumps(vektor["formen"], ensure_ascii=False, separators=(",", ":"))
+        prompt_vektor = prompt + f"""
+SKIZZE:
+Die Elemente der Skizze (Tore, Spieler, Hütchen, Bälle, Nummern) sind bereits exakt aus der PDF erkannt und auf ein Board
+umgerechnet, das {vektor["breite"]} breit und {vektor["hoehe"]} hoch ist (gleiche Ausrichtung wie die Skizze in der PDF, x nach rechts, y nach unten):
+{elemente}
+Ergänze in "formen" NUR die Pfeile aus der Skizze, in genau diesen Koordinaten:
+- Pass / Ballweg (durchgezogener oder gepunkteter Pfeil): {{"type": "line", "x1": ..., "y1": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
+- Laufweg ohne Ball (gestrichelter Pfeil): {{"type": "dashed", "x1": ..., "y1": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
+- Dribbling (Wellenlinie mit Pfeil): {{"type": "curve", "x0": ..., "y0": ..., "cx": ..., "cy": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
+Ein Pfeil beginnt direkt neben dem Spieler oder Trainer, von dem er ausgeht, und endet dort, wo die Pfeilspitze in der Skizze ist.
+Zeichne KEINE Spieler, Tore, Hütchen, Bälle oder Texte. Gibt es keine Pfeile, lass "formen" leer. "bestand" und "ausrichtung" kannst du weglassen.
+"""
+        daten = _frage_uebung_ab(prompt_vektor, datei, api_key)
+        pfeile = [s for s in (daten.get("formen") or []) if isinstance(s, dict) and s.get("type") in ("line", "dashed", "curve")]
+        formen = vektor["formen"] + pfeile
+        if vektor["hoch"]:
+            formen = drehe_skizze_quer(formen)
+        return _baue_import_ergebnis(daten, formen, [], "pdf")
+
+    # Weg B: Bild oder Bild-PDF -> die KI zählt und zeichnet alles selbst
+    prompt = prompt + prompt_ki_skizze
     daten = _frage_uebung_ab(prompt, datei, api_key)
     abweichungen = vergleiche_mit_bestand(daten.get("bestand"), daten.get("formen"))
 
@@ -2481,6 +2693,10 @@ Höchstens 100 Elemente. Gibt es keine Skizze, lass "formen" leer.
     formen = daten.get("formen") or []
     if str(daten.get("ausrichtung", "")).lower().startswith("hoch"):
         formen = drehe_skizze_quer(formen)
+    quelle = "ki" if (mime_type != "application/pdf" or pymupdf_verfuegbar()) else "ki_ohne_pymupdf"
+    return _baue_import_ergebnis(daten, formen, abweichungen, quelle)
+
+def _baue_import_ergebnis(daten, formen, abweichungen, quelle):
     phase = daten.get("phase", "")
     tw = daten.get("tw", "Egal")
     return {
@@ -2493,6 +2709,7 @@ Höchstens 100 Elemente. Gibt es keine Skizze, lass "formen" leer.
         "coaching": str(daten.get("coaching", "")).strip(),
         "grafik": bereinige_board_skizze(formen, "Plain"),
         "warnungen": abweichungen,
+        "skizze_quelle": quelle,
     }
 
 def render_pdf_import_bereich(api_key):
@@ -2524,6 +2741,13 @@ def render_pdf_import_bereich(api_key):
 
         st.markdown("---")
         st.markdown("**Vorschau der umgewandelten Skizze:**")
+        if ergebnis.get("skizze_quelle") == "pdf":
+            st.success("✅ Tore, Spieler, Hütchen und Bälle wurden exakt aus der PDF übernommen, die Pfeile hat die KI ergänzt.")
+        elif ergebnis.get("skizze_quelle") == "ki_ohne_pymupdf":
+            st.info("ℹ️ Die Skizze hat die KI gezeichnet. Für exaktes Auslesen aus der PDF fehlt die Bibliothek pymupdf "
+                    "(Zeile 'pymupdf' in requirements.txt ergänzen).")
+        elif ergebnis.get("skizze_quelle") == "ki":
+            st.info("ℹ️ Die Skizze steckt als Bild in der Datei und wurde deshalb von der KI nachgezeichnet. Bitte mit dem Original vergleichen.")
         if ergebnis.get("warnungen"):
             st.warning("⚠️ Die Skizze passt evtl. nicht ganz zur Vorlage (auch nach einem zweiten Versuch der KI):\n- "
                        + "\n- ".join(ergebnis["warnungen"]) + "\n\nBitte mit dem Original vergleichen und im Skizzenboard ergänzen.")
