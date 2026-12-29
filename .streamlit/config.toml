@@ -1,10 +1,34 @@
-# Farbschema für die Alsterbrüder-App
+# Farbschema für die Alsterbrüder-App (Vereinsfarben Violett #312783 und Gold #FDC300)
 # Diese Datei gehört in den Ordner ".streamlit" neben tracker.py (also: .streamlit/config.toml)
+# Es gibt ein helles und ein dunkles Schema. Jeder kann im Menü oben rechts (⋮ > Settings)
+# zwischen Hell, Dunkel und "Wie Gerät" wählen. Voreingestellt ist "Wie Gerät".
+
+[client]
+# Entwickler-Knöpfe (z. B. "Deploy") für Besucher ausblenden
+toolbarMode = "viewer"
 
 [theme]
-base = "light"
-primaryColor = "#1e3a8a"
-backgroundColor = "#f8fafc"
-secondaryBackgroundColor = "#eef2f7"
-textColor = "#0f172a"
-font = "sans-serif"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap, sans-serif"
+headingFont = "Barlow Condensed:https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&display=swap, sans-serif"
+headingFontWeights = [800, 700, 700, 700, 600, 600]
+baseRadius = "medium"
+buttonRadius = "medium"
+showSidebarBorder = true
+
+[theme.light]
+primaryColor = "#312783"
+backgroundColor = "#f6f6fb"
+secondaryBackgroundColor = "#ebeaf5"
+textColor = "#17143d"
+borderColor = "#dcdaea"
+linkColor = "#312783"
+chartCategoricalColors = ["#312783", "#e0ad00", "#6c63d9", "#9d97ea", "#b8860b", "#1d1754"]
+
+[theme.dark]
+primaryColor = "#6c63d9"
+backgroundColor = "#0f0d29"
+secondaryBackgroundColor = "#1c1947"
+textColor = "#ecebf8"
+borderColor = "#2e2a68"
+linkColor = "#FDC300"
+chartCategoricalColors = ["#FDC300", "#8f88ec", "#e0ad00", "#c4c0f5", "#6c63d9", "#ffe17a"]
