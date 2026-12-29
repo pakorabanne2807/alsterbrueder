@@ -17,18 +17,30 @@ import plotly.graph_objects as go
 import requests
 import streamlit as st
 
+# --- VEREINSLOGO (direkt eingebettet, damit keine zusätzliche Bilddatei nötig ist) ---
+FCA_LOGO_B64 = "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"
+FCA_LOGO_BYTES = base64.b64decode(FCA_LOGO_B64)
+FCA_LOGO_SRC = "data:image/png;base64," + FCA_LOGO_B64
+
 # --- KONFIGURATION & SETUP ---
 st.set_page_config(
-    page_title="Alsterbrüder", 
-    page_icon="⚽", 
+    page_title="Alsterbrüder",
+    page_icon=FCA_LOGO_BYTES,
     layout="wide"
 )
+try:
+    st.logo(FCA_LOGO_BYTES, size="large")  # Logo oben links (braucht eine aktuelle Streamlit-Version)
+except Exception:
+    pass
 
 # --- HTML-ANZEIGE (Taktikboard, FUT-Karten, Skizzen) ---
 def zeige_html(html_code, height, auto_hoehe=False):
     """Zeigt eigenes HTML an. Nutzt st.iframe (neue Streamlit-Versionen)
     und fällt bei älteren Versionen automatisch auf components.html zurück.
     auto_hoehe=True: Die Höhe passt sich dem Inhalt an (kein Scrollen, kein Leerraum auf dem Handy)."""
+    # Durchsichtiger Hintergrund, damit der Baustein im hellen und dunklen Modus passt.
+    # Steht ganz vorne: Bausteine mit eigener Hintergrundfarbe (z. B. Druckansicht) behalten ihre Farbe.
+    html_code = "<style>html, body { background: transparent; }</style>" + html_code
     if hasattr(st, "iframe"):
         st.iframe(html_code, height="content" if auto_hoehe else height)
     else:
@@ -60,57 +72,121 @@ def zeige_diagramm(fig):
         "showAxisDragHandles": False, "include_mathjax": False,
     })
 
-# --- MODERNES DESIGN (Vereinsfarben Blau/Gold) ---
+# --- DESIGN: Vereinsfarben Violett/Gold, funktioniert im hellen und dunklen Modus ---
+# Farben passen sich nicht über feste Weiß-/Schwarztöne an, sondern über halbtransparente Flächen,
+# damit Karten und Rahmen in beiden Modi gut aussehen. Hell/Dunkel selbst kommt aus .streamlit/config.toml.
 st.markdown("""
 <style>
-    .block-container { padding-top: 3.5rem; max-width: 1400px; }
+    @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700;800&display=swap');
+    :root {
+        --fca-violett: #312783; --fca-violett-dunkel: #1d1754; --fca-gold: #FDC300;
+        --fca-linie: rgba(128, 128, 160, 0.22); --fca-flaeche: rgba(128, 128, 160, 0.07);
+    }
+    .block-container { padding-top: 3.6rem; padding-bottom: 7rem; max-width: 1200px; }
 
-    /* Kopfzeile */
+    /* Kopfzeile mit Vereinslogo */
     .fca-header {
-        display: flex; align-items: center; gap: 16px;
-        padding: 18px 24px; margin-bottom: 14px; border-radius: 16px;
-        background: linear-gradient(120deg, #0f1f4d 0%, #1e3a8a 60%, #2f4fb5 100%);
-        color: #ffffff; box-shadow: 0 8px 24px rgba(15, 31, 77, 0.18);
+        display: flex; align-items: center; gap: 14px;
+        padding: 14px 20px; margin-bottom: 14px; border-radius: 18px; color: #ffffff;
+        background: radial-gradient(circle at 92% 0%, rgba(120, 108, 230, 0.55) 0, rgba(120, 108, 230, 0) 55%),
+                    linear-gradient(135deg, #1d1754 0%, #312783 100%);
+        box-shadow: 0 10px 28px rgba(29, 23, 84, 0.25);
     }
-    .fca-badge {
-        width: 52px; height: 52px; border-radius: 50%; background: #facc15;
-        display: flex; align-items: center; justify-content: center; font-size: 28px;
-        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25); flex-shrink: 0;
+    .fca-logo { width: 58px; height: 58px; flex-shrink: 0; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35)); }
+    .fca-title {
+        font-family: 'Barlow Condensed', sans-serif; font-size: 1.8rem; font-weight: 800;
+        letter-spacing: 1px; text-transform: uppercase; line-height: 1;
     }
-    .fca-title { font-size: 1.6rem; font-weight: 800; letter-spacing: 0.3px; line-height: 1.15; }
-    .fca-sub { font-size: 0.9rem; opacity: 0.85; }
+    .fca-title span { color: #FDC300; }
+    .fca-sub { font-size: 0.82rem; opacity: 0.8; margin-top: 5px; }
     .fca-mode {
-        margin-left: auto; padding: 4px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
-        background: rgba(250, 204, 21, 0.18); border: 1px solid rgba(250, 204, 21, 0.6); color: #fde68a;
+        margin-left: auto; padding: 4px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+        background: rgba(253, 195, 0, 0.15); border: 1px solid rgba(253, 195, 0, 0.55); color: #FDC300; white-space: nowrap;
     }
 
-    /* Navigation als Pillen statt Auswahlpunkte */
-    .st-key-fca_nav div[role="radiogroup"] { gap: 6px 8px; flex-wrap: wrap; }
-    .st-key-fca_nav div[role="radiogroup"] label:has(input[type="radio"]) {
-        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 999px;
-        padding: 5px 14px; margin: 0; cursor: pointer; transition: all 0.15s ease;
-    }
-    .st-key-fca_nav div[role="radiogroup"] label:has(input[type="radio"]):hover { border-color: #1e3a8a; }
-    /* runde Auswahlpunkte ausblenden (neue und ältere Streamlit-Versionen) */
-    .st-key-fca_nav div[role="radiogroup"] label div:has(+ [data-testid="stMarkdownContainer"]) { display: none; }
-    .st-key-fca_nav div[role="radiogroup"] > label > div:first-child:not(:has([data-testid="stMarkdownContainer"])) { display: none; }
-    .st-key-fca_nav div[role="radiogroup"] label:has(input:checked) { background: #1e3a8a; border-color: #1e3a8a; }
-    .st-key-fca_nav div[role="radiogroup"] label:has(input:checked) p { color: #ffffff; font-weight: 600; }
+    /* Runde Auswahlpunkte der Navigation ausblenden (neue und ältere Streamlit-Versionen) */
+    .st-key-fca_bereich div[role="radiogroup"] label div:has(+ [data-testid="stMarkdownContainer"]),
+    .st-key-fca_unternav div[role="radiogroup"] label div:has(+ [data-testid="stMarkdownContainer"]) { display: none; }
+    .st-key-fca_bereich div[role="radiogroup"] > label > div:first-child:not(:has([data-testid="stMarkdownContainer"])),
+    .st-key-fca_unternav div[role="radiogroup"] > label > div:first-child:not(:has([data-testid="stMarkdownContainer"])) { display: none; }
 
-    /* Überschriften, Karten, Buttons */
-    h2, h3 { color: #0f1f4d; }
+    /* Hauptnavigation: auf dem Handy als Leiste am unteren Rand */
+    .st-key-fca_bereich {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 99;
+        background: #1d1754; border-top: 1px solid rgba(253, 195, 0, 0.25);
+        padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
+        box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.18);
+    }
+    .st-key-fca_bereich [data-testid="stElementContainer"], .st-key-fca_bereich .stRadio { width: 100% !important; }
+    .st-key-fca_bereich div[role="radiogroup"] { display: flex; flex-wrap: nowrap; justify-content: space-around; gap: 0; width: 100%; }
+    .st-key-fca_bereich div[role="radiogroup"] > * { flex: 1 1 0; min-width: 0; }
+    .st-key-fca_bereich div[role="radiogroup"] label {
+        width: 100%; display: flex; justify-content: center; align-items: center; box-sizing: border-box;
+        margin: 0; padding: 6px 2px; min-height: 50px; border-radius: 12px; cursor: pointer;
+    }
+    .st-key-fca_bereich div[role="radiogroup"] label > div { justify-content: center; }
+    .st-key-fca_bereich div[role="radiogroup"] label p {
+        display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0;
+        font-size: 0.72rem; font-weight: 600; line-height: 1.1; color: rgba(255, 255, 255, 0.68);
+    }
+    .st-key-fca_bereich div[role="radiogroup"] label p span[role="img"],
+    .st-key-fca_bereich div[role="radiogroup"] label [data-testid="stIconMaterial"] { font-size: 1.55rem; line-height: 1; }
+    .st-key-fca_bereich div[role="radiogroup"] label:has(input:checked) p { color: #FDC300; }
+
+    /* Am Computer: Navigation oben als Reiterleiste */
+    @media (min-width: 900px) {
+        .st-key-fca_bereich {
+            position: static; background: none; border: 0; box-shadow: none; padding: 0; margin-bottom: 2px;
+        }
+        .st-key-fca_bereich div[role="radiogroup"] { justify-content: flex-start; gap: 8px; }
+        .st-key-fca_bereich div[role="radiogroup"] > * { flex: 0 0 auto; }
+        .st-key-fca_bereich div[role="radiogroup"] label {
+            min-height: 0; padding: 7px 18px; border-radius: 999px;
+            background: var(--fca-flaeche); border: 1px solid var(--fca-linie);
+        }
+        .st-key-fca_bereich div[role="radiogroup"] label p { flex-direction: row; gap: 8px; font-size: 0.95rem; color: inherit; }
+        .st-key-fca_bereich div[role="radiogroup"] label p span[role="img"],
+        .st-key-fca_bereich div[role="radiogroup"] label [data-testid="stIconMaterial"] { font-size: 1.2rem; }
+        .st-key-fca_bereich div[role="radiogroup"] label:has(input:checked) { background: #312783; border-color: #312783; }
+        .st-key-fca_bereich div[role="radiogroup"] label:has(input:checked) p { color: #ffffff; }
+        .st-key-fca_bereich div[role="radiogroup"] label:has(input:checked) p span[role="img"] { color: #FDC300; }
+    }
+
+    /* Unterreiter eines Bereichs */
+    .st-key-fca_unternav [data-testid="stElementContainer"], .st-key-fca_unternav .stRadio { width: 100% !important; }
+    .st-key-fca_unternav div[role="radiogroup"] {
+        width: 100%; flex-wrap: nowrap; gap: 0 22px; overflow-x: auto; scrollbar-width: none;
+        border-bottom: 1px solid var(--fca-linie);
+    }
+    .st-key-fca_unternav div[role="radiogroup"]::-webkit-scrollbar { display: none; }
+    .st-key-fca_unternav div[role="radiogroup"] > * { flex-shrink: 0; }
+    .st-key-fca_unternav div[role="radiogroup"] label {
+        margin: 0; padding: 8px 0 7px; border-bottom: 3px solid transparent; cursor: pointer; white-space: nowrap; flex-shrink: 0;
+    }
+    .st-key-fca_unternav div[role="radiogroup"] label p {
+        font-family: 'Barlow Condensed', sans-serif; font-size: 1.05rem; font-weight: 700;
+        letter-spacing: 1px; text-transform: uppercase; opacity: 0.6; margin: 0;
+    }
+    .st-key-fca_unternav div[role="radiogroup"] label:has(input:checked) { border-bottom-color: #FDC300; }
+    .st-key-fca_unternav div[role="radiogroup"] label:has(input:checked) p { opacity: 1; }
+
+    /* Überschriften, Kennzahlen, Karten, Buttons */
+    .block-container h1, .block-container h2, .block-container h3 { text-transform: uppercase; letter-spacing: 0.6px; }
     [data-testid="stMetric"] {
-        background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 16px;
+        background: var(--fca-flaeche); border: 1px solid var(--fca-linie); border-radius: 14px; padding: 12px 16px;
     }
-    [data-testid="stExpander"] details, [data-testid="stForm"] { border-radius: 12px; background: #ffffff; }
+    [data-testid="stMetricValue"] { font-family: 'Barlow Condensed', sans-serif; font-weight: 700; }
+    [data-testid="stExpander"] details, [data-testid="stForm"] { border-radius: 14px; }
     .stButton > button, .stDownloadButton > button { border-radius: 10px; font-weight: 600; }
-    [data-testid="stSidebar"] { border-right: 1px solid #e2e8f0; }
 
     /* Handy */
     @media (max-width: 640px) {
-        .fca-header { padding: 14px 16px; }
-        .fca-title { font-size: 1.25rem; }
+        .block-container { padding-top: 3.6rem; }
+        .fca-header { padding: 12px 14px; gap: 12px; }
+        .fca-logo { width: 46px; height: 46px; }
+        .fca-title { font-size: 1.4rem; }
         .fca-mode { display: none; }
+        .block-container h3 { font-size: 1.35rem; }
     }
 </style>
 """, unsafe_allow_html=True)
@@ -2120,7 +2196,7 @@ def generiere_ki_skizze(uebungs_text, api_key):
 # --- FUNKTION: BESTEHENDE ÜBUNG MIT KI ANPASSEN ---
 def render_ki_anpassen_bereich(gemini_key):
     st.divider()
-    st.markdown("### 🪄 Bestehende Übung mit KI anpassen")
+    st.markdown("### Bestehende Übung mit KI anpassen")
     st.caption("Wähle eine Übung aus deiner Sammlung und sage der KI, was geändert werden soll.")
 
     db_exercises = st.session_state.data.get("exercises", [])
@@ -2939,7 +3015,7 @@ def _abmelden_spieler():
 
 # --- SIDEBAR: PASSWORT-SCHUTZ & PERSISTENTER SPIELER LOGIN ---
 with st.sidebar:
-    st.markdown("### 🔐 Trainer-Bereich")
+    st.markdown("### Trainer-Bereich")
     # Kein Ersatz-Passwort im Code: Fehlt TRAINER_PASSWORD in den Secrets, ist der Trainer-Modus gesperrt
     richtiges_passwort = get_secret_value("TRAINER_PASSWORD", "")
 
@@ -3049,7 +3125,7 @@ with st.sidebar:
         st.error("☁️❌ " + st.session_state["cloud_speicherfehler"])
         
     st.markdown("---")
-    st.markdown("### 🏃‍♂️ Spieler-Login")
+    st.markdown("### Spieler-Login")
     
     logged_in_player = None
     PIN_MAX_VERSUCHE = 5
@@ -3215,8 +3291,8 @@ def generiere_duo_pitch_html(t_blau, b_blau_list, layout_blau, t_gelb, b_gelb_li
     .center-circle {{ position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; border: 2px solid rgba(255,255,255,0.5); border-radius: 50%; transform: translate(-50%, -50%); }}
     .slot {{ position: absolute; width: 68px; height: 42px; border: 1px dashed rgba(255,255,255,0.35); border-radius: 5px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; }}
     .slot-label {{ position: absolute; top: -11px; width: 100%; text-align: center; font-size: 8.5px; color: rgba(255,255,255,0.6); font-weight: bold; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }}
-    .player {{ width: 64px; height: 38px; background: #facc15; color: #1e3a8a; border: 1px solid #eab308; border-radius: 4px; font-size: 10px; font-weight: bold; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: move; box-shadow: 0 2px 4px rgba(0,0,0,0.25); padding: 1px; box-sizing: border-box; line-height: 1.1; }}
-    .player .nr {{ font-size: 8px; color: #ffffff; background: #1e3a8a; padding: 0px 3px; border-radius: 2px; margin-bottom: 1px; }}
+    .player {{ width: 64px; height: 38px; background: #FDC300; color: #312783; border: 1px solid #e0ad00; border-radius: 4px; font-size: 10px; font-weight: bold; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; cursor: move; box-shadow: 0 2px 4px rgba(0,0,0,0.25); padding: 1px; box-sizing: border-box; line-height: 1.1; }}
+    .player .nr {{ font-size: 8px; color: #ffffff; background: #312783; padding: 0px 3px; border-radius: 2px; margin-bottom: 1px; }}
     .player .name-text {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }}
     .bench {{ width: 110px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); height: 350px; box-sizing: border-box; display: flex; flex-direction: column; }}
     .bench-title {{ font-size: 11px; font-weight: bold; color: #64748b; text-align: center; margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }}
@@ -3304,7 +3380,7 @@ if _klartext_pins:
 # Nur aktiv, wenn in den Secrets ELTERN_PASSWORT gesetzt ist. Trainer und angemeldete Spieler brauchen es nicht.
 eltern_passwort = get_secret_value("ELTERN_PASSWORT", "")
 if eltern_passwort and not is_trainer and not logged_in_player:
-    st.subheader("🔒 FC Alsterbrüder U13")
+    st.subheader("FC Alsterbrüder U13")
     st.info("Diese Seite enthält Daten der Spieler und ist nur für das Team und die Eltern gedacht. Spieler melden sich links mit ihrer PIN an.")
     eltern_eingabe = st.text_input("Eltern-Passwort:", type="password", key="eltern_auth")
     if not (eltern_eingabe and hmac.compare_digest(eltern_eingabe.encode("utf-8"), eltern_passwort.encode("utf-8"))):
@@ -3427,28 +3503,29 @@ def berechne_fut_karte(p, stats):
         lbl_6, val_6, avg_6 = "PHY", phy, avg_phy
 
     card_html = f"""
-    <div style="background: linear-gradient(135deg, #1e3a8a 0%, #172554 40%, #eab308 100%); 
+    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&display=swap" rel="stylesheet">
+    <div style="background: linear-gradient(135deg, #312783 0%, #1d1754 45%, #e0ad00 100%); 
                 width: 260px; height: 350px; border-radius: 14px; padding: 20px; 
-                color: white; font-family: 'Arial Black', -apple-system, sans-serif; box-shadow: 0 12px 24px rgba(0,0,0,0.4);
-                margin: auto; border: 3px solid #facc15; position: relative; box-sizing: border-box;">
-        <div style="font-size: 42px; font-weight: 900; line-height: 36px; float: left; text-align: center; width: 60px; color: #facc15;">
-            {ovr}<br><span style="font-size: 13px; font-weight: bold; color: white; background: #1e3a8a; padding: 1px 5px; border-radius: 3px;">{pos_main}</span>
+                color: white; font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif; font-weight: 700; box-shadow: 0 10px 22px rgba(0,0,0,0.3);
+                margin: 4px auto 30px; border: 3px solid #FDC300; position: relative; box-sizing: border-box;">
+        <div style="font-size: 42px; font-weight: 900; line-height: 36px; float: left; text-align: center; width: 60px; color: #FDC300;">
+            {ovr}<br><span style="font-size: 13px; font-weight: bold; color: white; background: #312783; padding: 1px 5px; border-radius: 3px;">{pos_main}</span>
         </div>
-        <div style="font-size: 45px; position: absolute; right: 20px; top: 15px; opacity: 0.25;">⚽</div>
+        <img src="{FCA_LOGO_SRC}" alt="" style="width: 52px; height: 52px; position: absolute; right: 18px; top: 16px; opacity: 0.9;">
         <div style="clear: both; height: 10px;"></div>
-        <div style="text-align: center; font-size: 20px; margin-bottom: 12px; border-bottom: 2px solid #facc15; padding-bottom: 4px; text-transform: uppercase; letter-spacing: 1px;">
+        <div style="text-align: center; font-size: 26px; margin-bottom: 12px; border-bottom: 2px solid #FDC300; padding-bottom: 4px; text-transform: uppercase; letter-spacing: 1px;">
             {esc(p['name'])}
         </div>
-        <div style="display: flex; justify-content: space-between; font-size: 13px; line-height: 24px;">
+        <div style="display: flex; justify-content: space-between; font-size: 17px; line-height: 26px;">
             <div style="width: 45%; text-align: left;">
-                <div><span style="color:#facc15;">{val_1}</span> {lbl_1}</div>
-                <div><span style="color:#facc15;">{val_2}</span> {lbl_2}</div>
-                <div><span style="color:#facc15;">{val_3}</span> {lbl_3}</div>
+                <div><span style="color:#FDC300;">{val_1}</span> {lbl_1}</div>
+                <div><span style="color:#FDC300;">{val_2}</span> {lbl_2}</div>
+                <div><span style="color:#FDC300;">{val_3}</span> {lbl_3}</div>
             </div>
             <div style="width: 45%; text-align: left; border-left: 1px solid rgba(255,255,255,0.2); padding-left: 15px; box-sizing: border-box;">
-                <div><span style="color:#facc15;">{val_4}</span> {lbl_4}</div>
-                <div><span style="color:#facc15;">{val_5}</span> {lbl_5}</div>
-                <div><span style="color:#facc15;">{val_6}</span> {lbl_6}</div>
+                <div><span style="color:#FDC300;">{val_4}</span> {lbl_4}</div>
+                <div><span style="color:#FDC300;">{val_5}</span> {lbl_5}</div>
+                <div><span style="color:#FDC300;">{val_6}</span> {lbl_6}</div>
             </div>
         </div>
         <div style="position: absolute; bottom: 10px; left: 0; width: 100%; text-align: center; font-size: 11px; font-family: sans-serif; color: rgba(255,255,255,0.7); letter-spacing: 0.5px;">
@@ -3464,11 +3541,12 @@ def zeige_fut_radar(p, fut):
     categories = fut["labels"]
     fig_radar = go.Figure()
     fig_radar.add_trace(go.Scatterpolar(r=fut["werte"] + fut["werte"][:1], theta=categories + [categories[0]],
-                                        fill="toself", name=p["name"], line_color="#facc15"))
+                                        fill="toself", name=p["name"], line_color="#FDC300"))
     fig_radar.add_trace(go.Scatterpolar(r=fut["schnitt"] + fut["schnitt"][:1], theta=categories + [categories[0]],
-                                        fill="toself", name="Team-Schnitt", line_color="#1e3a8a", opacity=0.35))
-    fig_radar.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, 100])),
-                            showlegend=True, height=270, margin=dict(l=20, r=20, t=10, b=10), plot_bgcolor="rgba(0,0,0,0)")
+                                        fill="toself", name="Team-Schnitt", line_color="#6c63d9", opacity=0.45))
+    fig_radar.update_layout(polar=dict(bgcolor="rgba(0,0,0,0)", radialaxis=dict(visible=True, range=[0, 100])),
+                            showlegend=True, height=270, margin=dict(l=40, r=40, t=20, b=20), plot_bgcolor="rgba(0,0,0,0)",
+                            paper_bgcolor="rgba(0,0,0,0)")
     zeige_diagramm(fig_radar)
 
 # --- SPIELER-STARTSEITE: NÄCHSTE TERMINE, ABSAGE-COUNTDOWN UND ANTWORT-KNÖPFE ---
@@ -3600,11 +3678,17 @@ def teilnahme_nach_art(spieler):
 
 CLUB_STUFEN = [(50, "🥉 Bronze-Club"), (75, "🥈 Silber-Club"), (90, "🥇 Gold-Club")]
 
-def vergangene_termine_sortiert(spieler):
-    """Vergangene, gezählte Termine des Spielers (ab erstem Training), ältester zuerst."""
+def ist_training(termin):
+    """True für Trainingseinheiten (Typ enthält „Training“), False für Spiele, Turniere und Events."""
+    return "training" in str(termin.get("type", "Training")).strip().lower()
+
+def vergangene_termine_sortiert(spieler, nur_training=False):
+    """Vergangene, gezählte Termine des Spielers (ab erstem Training), ältester zuerst.
+    nur_training=True: nur Trainingseinheiten (für die Anwesenheits-EP)."""
     heute_str = jetzt_hamburg().strftime("%Y-%m-%d")
     liste = [t for t in ab_erstem_training(spieler.get("training", []))
              if zaehlt_standardmaessig(t.get("type", "Training"))
+             and (not nur_training or ist_training(t))
              and normalisiere_datum(t.get("date")) and normalisiere_datum(t.get("date")) <= heute_str]
     return sorted(liste, key=lambda t: normalisiere_datum(t.get("date")))
 
@@ -3620,7 +3704,7 @@ def anwesenheits_ep(spieler):
     Jeder besuchte Termin zählt mit der Quote, die der Spieler an diesem Tag hatte.
     Rutscht er später in einen niedrigeren Club, bleiben die schon verdienten EP erhalten."""
     ep = da = gesamt = 0
-    for t in vergangene_termine_sortiert(spieler):
+    for t in vergangene_termine_sortiert(spieler, nur_training=True):
         gesamt += 1
         if t.get("present"):
             da += 1
@@ -3636,14 +3720,14 @@ def ep_aufschluesselung(spieler):
     stufen = {5: "🥇 Gold-Club (90 %+)", 4: "🥈 Silber-Club (75 %+)", 3: "🥉 Bronze-Club (50 %+)", 2: "unter 50 %"}
     anzahl = {5: 0, 4: 0, 3: 0, 2: 0}
     da = gesamt = 0
-    for t in vergangene_termine_sortiert(spieler):
+    for t in vergangene_termine_sortiert(spieler, nur_training=True):
         gesamt += 1
         if t.get("present"):
             da += 1
             anzahl[anwesenheit_ep_fuer_quote(da / gesamt * 100)] += 1
     for ep_wert in (5, 4, 3, 2):
         if anzahl[ep_wert]:
-            zeilen.append({"Quelle": f"Anwesenheit {stufen[ep_wert]}", "Berechnung": f"{anzahl[ep_wert]} Termine × {ep_wert} EP",
+            zeilen.append({"Quelle": f"Training {stufen[ep_wert]}", "Berechnung": f"{anzahl[ep_wert]} Trainings × {ep_wert} EP",
                            "EP": anzahl[ep_wert] * ep_wert})
     # Gespeicherte EP aufteilen
     gespeichert = int(spieler.get("points", 0) or 0)
@@ -3667,7 +3751,7 @@ def ep_aufschluesselung(spieler):
     rest = gespeichert - ch_ep - q_ep - fotos * 15
     if rest:
         zeilen.append({"Quelle": "❔ Sonstige/Rest", "Berechnung": "nicht eindeutig zuzuordnen (z. B. gelöschte Aufgaben, später geänderte Punkte)", "EP": rest})
-    zeilen.append({"Quelle": "Σ Gesamt", "Berechnung": f"{gespeichert} gespeichert + {anwesenheits_ep(spieler)} aus Anwesenheit", "EP": gesamt_ep(spieler)})
+    zeilen.append({"Quelle": "Σ Gesamt", "Berechnung": f"{gespeichert} gespeichert + {anwesenheits_ep(spieler)} aus Trainings", "EP": gesamt_ep(spieler)})
     return zeilen
 
 def gesamt_ep(spieler):
@@ -3732,18 +3816,52 @@ else: default_index = available_tabs.index(default_tab)
 modus_text = "Trainer-Modus" if is_trainer else ("Spieler-Login" if logged_in_player else "Eltern-Modus")
 st.markdown(f"""
 <div class="fca-header">
-    <div class="fca-badge">⚽</div>
+    <img class="fca-logo" src="{FCA_LOGO_SRC}" alt="Vereinslogo FC Alsterbrüder">
     <div>
-        <div class="fca-title">FC Alsterbrüder</div>
-        <div class="fca-sub">U13 · Team-Zentrale</div>
+        <div class="fca-title">Alsterbrüder <span>U13</span></div>
+        <div class="fca-sub">FC Alsterbrüder · Team-Zentrale</div>
     </div>
     <div class="fca-mode">{modus_text}</div>
 </div>
 """, unsafe_allow_html=True)
 
-with st.container(key="fca_nav"):
-    selected_tab = st.radio("Navigation", options=available_tabs, index=default_index, horizontal=True, label_visibility="collapsed",
-                            key=f"fca_navigation_{st.session_state.get('nav_neu_aufbauen', 0)}_{len(available_tabs)}")
+# --- NAVIGATION: 5 Bereiche (unten bzw. oben am Computer) + Unterreiter ---
+# Die Reiter-Namen (mit Emoji) bleiben intern gleich, damit alle Seiten unverändert funktionieren.
+# Angezeigt werden sie ohne Emoji.
+TAB_BEREICH = {
+    "🏠 Mein Bereich": "Start",
+    "📊 Übersicht": "Team", "📜 Team-DNA": "Team", "📐 Standards": "Team", "🔍 Spieler-Profile": "Team",
+    "📅 Termine": "Termine",
+    "📖 Spielübersicht": "Spiele", "🏆 Liga-Zentrale": "Spiele", "🎥 Videoanalyse": "Spiele", "🎮 Challenge & Quiz": "Spiele",
+    "🏃‍♂️ Kader": "Trainer", "⚽ Spiel loggen": "Trainer", "🤖 KI Twin-Teams": "Trainer",
+    "📥 Import (SpielerPlus)": "Trainer", "📋 Trainingsplaner": "Trainer",
+}
+BEREICH_ICON = {"Start": ":material/home:", "Team": ":material/groups:", "Termine": ":material/calendar_month:",
+                "Spiele": ":material/emoji_events:", "Trainer": ":material/sports:"}
+
+def tab_anzeigename(tab):
+    """Reiter-Name ohne Emoji, z. B. '📊 Übersicht' -> 'Übersicht'."""
+    return tab.split(" ", 1)[1] if " " in tab else tab
+
+verfuegbare_bereiche = [b for b in BEREICH_ICON if any(TAB_BEREICH.get(t) == b for t in available_tabs)]
+start_tab = available_tabs[default_index]
+start_bereich = TAB_BEREICH.get(start_tab, verfuegbare_bereiche[0])
+nav_suffix = f"{st.session_state.get('nav_neu_aufbauen', 0)}_{len(available_tabs)}"
+
+with st.container(key="fca_bereich"):
+    gewaehlter_bereich = st.radio("Bereich", options=verfuegbare_bereiche, index=verfuegbare_bereiche.index(start_bereich),
+                                  horizontal=True, label_visibility="collapsed",
+                                  format_func=lambda b: f"{BEREICH_ICON[b]} {b}", key=f"fca_bereich_{nav_suffix}")
+
+bereich_tabs = [t for t in available_tabs if TAB_BEREICH.get(t) == gewaehlter_bereich]
+if len(bereich_tabs) > 1:
+    with st.container(key="fca_unternav"):
+        selected_tab = st.radio("Seite", options=bereich_tabs,
+                                index=bereich_tabs.index(start_tab) if start_tab in bereich_tabs else 0,
+                                horizontal=True, label_visibility="collapsed", format_func=tab_anzeigename,
+                                key=f"fca_seite_{gewaehlter_bereich}_{nav_suffix}")
+else:
+    selected_tab = bereich_tabs[0]
 neuer_slug = tab_slugs[selected_tab]
 
 if st.query_params.get("tab") != neuer_slug:
@@ -3782,11 +3900,11 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
     st.markdown(f"""
 <style>
   .fca-hero {{ display:flex; align-items:center; gap:18px; padding:20px 22px; border-radius:18px; margin-bottom:14px;
-              background: radial-gradient(circle at 85% 20%, rgba(250,204,21,0.35) 0, rgba(250,204,21,0) 45%),
-                          linear-gradient(135deg, #0f1f4d 0%, #1e3a8a 70%); color:#fff; }}
-  .fca-hero-nr {{ width:72px; height:72px; border-radius:18px; background:#facc15; color:#0f1f4d; flex-shrink:0;
+              background: radial-gradient(circle at 85% 20%, rgba(253,195,0,0.35) 0, rgba(253,195,0,0) 45%),
+                          linear-gradient(135deg, #1d1754 0%, #312783 70%); color:#fff; }}
+  .fca-hero-nr {{ width:72px; height:72px; border-radius:18px; background:#FDC300; color:#1d1754; flex-shrink:0;
                  display:flex; align-items:center; justify-content:center; font-size:28px; font-weight:900; }}
-  .fca-hero-gruss {{ font-size:1.5rem; font-weight:800; line-height:1.2; }}
+  .fca-hero-gruss {{ font-family:'Barlow Condensed', sans-serif; font-size:1.7rem; font-weight:800; line-height:1.1; letter-spacing:0.5px; }}
   .fca-hero-info {{ opacity:0.85; font-size:0.92rem; margin-top:2px; }}
   .fca-hero-text {{ display:flex; flex-direction:column; justify-content:center; min-width:0; }}
   .fca-hero-gruss, .fca-hero-info {{ margin:0; }}
@@ -3803,7 +3921,7 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
     meine_termine = kommende_termine_fuer_spieler(sid, anzahl=4)
 
     # Nächster Termin mit Countdown und Antwort-Knöpfen
-    st.markdown("#### 📅 Dein nächster Termin")
+    st.markdown("#### Dein nächster Termin")
     if not meine_termine:
         st.info("Gerade ist kein Termin für dich eingetragen. Schau später wieder rein.")
     else:
@@ -3822,7 +3940,7 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
                 zeige_antwort_bereich(naechster, sid, "start")
 
     # Persönliche Zahlen
-    st.markdown("#### 📊 Deine Saison")
+    st.markdown("#### Deine Saison")
     tr_da, tr_ges, sp_da, sp_ges = teilnahme_nach_art(ich)
     k2, k3 = st.columns(2)
     k2.metric("🏃‍♂️ Trainingsbeteiligung", f"{round(tr_da / tr_ges * 100) if tr_ges else 0} %",
@@ -3831,7 +3949,7 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
               help=f"{round(sp_da / sp_ges * 100) if sp_ges else 0} % der Spiele seit deinem ersten Training")
 
     # Eigene FUT-Karte mit Skill-Radar (nur die eigene, die anderen Karten sieht nur der Trainer)
-    st.markdown("#### 🃏 Deine FUT-Karte")
+    st.markdown("#### Deine FUT-Karte")
     meine_fut = berechne_fut_karte(ich, meine_stats)
     f_karte, f_radar = st.columns([1, 2])
     with f_karte:
@@ -3860,7 +3978,7 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
         st.markdown(f'<div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">{punkte_html}</div>', unsafe_allow_html=True)
 
     # Fortschritt zum nächsten Level und zum nächsten Meilenstein-Club
-    st.markdown("#### 🚀 Dein Weg nach oben")
+    st.markdown("#### Dein Weg nach oben")
     level_ziel = naechste_stufe(punkte, LEVEL_STUFEN)
     if level_ziel:
         schwelle, name, start = level_ziel
@@ -3879,7 +3997,7 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
 
     # Weitere Termine
     if len(meine_termine) > 1:
-        st.markdown("#### 🗓️ Danach")
+        st.markdown("#### Danach")
         for t in meine_termine[1:]:
             if t.get("ausgefallen"):
                 zeile = f"❌ ~~{termin_kurztext(t)}~~ · fällt aus"
@@ -3899,7 +4017,7 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
     aktive_q = [q for q in st.session_state.data.get("active_quiz_ids", []) if q in vorhandene_q]
     offene_q = [q for q in aktive_q if q not in ich.get("solved_quizzes", [])]
     if offene_ch or offene_q:
-        st.markdown("#### 🎮 Für dich offen")
+        st.markdown("#### Für dich offen")
         for c in offene_ch:
             st.markdown(f"⚡ **{esc(c.get('title', 'Challenge'))}**")
         if offene_q:
@@ -3908,7 +4026,7 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
 
 # --- TAB 1: ÜBERSICHT ---
 if selected_tab == "📊 Übersicht":
-    st.subheader("🏆 Team Übersicht")
+    st.subheader("Team-Übersicht")
     if nur_spieler:
         typen_set = set()
         for p in nur_spieler:
@@ -3957,7 +4075,7 @@ if selected_tab == "📊 Übersicht":
                 for tag, v in sorted(termine.items())
             ]).tail(20)
             fig_team = px.line(verlauf_df, x="Datum", y="Quote", markers=True, custom_data=["Anwesend", "Gesamt"],
-                               color_discrete_sequence=["#1e3a8a"])
+                               color_discrete_sequence=["#6c63d9"])
             fig_team.update_traces(hovertemplate="%{x}<br>%{y} %% anwesend (%{customdata[0]} von %{customdata[1]})<extra></extra>")
             fig_team.update_layout(xaxis_title=None, yaxis_title=None, height=260, margin=dict(l=10, r=10, t=10, b=10),
                                    plot_bgcolor="rgba(0,0,0,0)")
@@ -3974,7 +4092,7 @@ if selected_tab == "📊 Übersicht":
             "Meilenstein": st.column_config.TextColumn("Meilenstein-Status")
         }, hide_index=True, use_container_width=True)
         
-        st.divider(); st.markdown("### 🥇 Der Trainings-Meilenstein-Club")
+        st.divider(); st.markdown("### Der Trainings-Meilenstein-Club")
         mc1, mc2, mc3 = st.columns(3)
         with mc1:
             st.success("**🥇 Gold-Club (90%+)**")
@@ -3989,7 +4107,7 @@ if selected_tab == "📊 Übersicht":
             for s in statistiken:
                 if s["Meilenstein"] == "🥉 Bronze-Club": st.write(f"• {s['Name']}")
         
-        st.write(""); st.divider(); st.markdown("### 👑 Alsterbrüder Leaderboard")
+        st.write(""); st.divider(); st.markdown("### Alsterbrüder Leaderboard")
         h_col1, h_col2, h_col3 = st.columns(3)
         top_tr = df.sort_values(by="Beteiligung", ascending=False).iloc[0]
         
@@ -4002,10 +4120,10 @@ if selected_tab == "📊 Übersicht":
         h_col1.metric("🔥 Beteiligungs-König", top_tr["Name"], f"{top_tr['Beteiligung']}% Beteiligung")
         h_col2.metric("📸 Siegerfoto-King", top_winner_name, f"{top_winner_count}x auf dem Foto")
 
-        st.write(""); st.divider(); st.markdown("### 📊 Team-Statistiken (Fokus-Ansicht)")
-        fca_blue = "#1e3a8a"
-        fca_yellow = "#facc15"
-        fca_colors = ["#1e3a8a", "#facc15", "#2563eb", "#eab308", "#3b82f6"]
+        st.write(""); st.divider(); st.markdown("### Team-Statistiken (Fokus-Ansicht)")
+        fca_blue = "#6c63d9"
+        fca_yellow = "#FDC300"
+        fca_colors = ["#6c63d9", "#FDC300", "#312783", "#e0ad00", "#9d97ea"]
         
         df_bet_top5 = df.sort_values(by="Beteiligung", ascending=False).head(5)
         c_col1 = st.container()
@@ -4022,7 +4140,7 @@ if selected_tab == "📊 Übersicht":
 
 # --- 📜 TAB 1.5: TEAM-DNA ---
 if selected_tab == "📜 Team-DNA":
-    st.subheader("📜 Alsterbrüder U13 Team-DNA & Leitprinzipien")
+    st.subheader("Team-DNA & Leitprinzipien")
     st.caption("Unsere gemeinsamen Taktikregeln, Werthaltungen und positionsspezifischen Aufgaben!")
     
     prinzipien = st.session_state.data.get("principles", [])
@@ -4075,7 +4193,7 @@ if selected_tab == "📜 Team-DNA":
 
     if is_trainer:
         st.divider()
-        st.markdown("### 🛠️ Trainer-Verwaltung: Team-DNA bearbeiten")
+        st.markdown("### Trainer-Verwaltung: Team-DNA bearbeiten")
         
         tr_p1, tr_p2, tr_p3, tr_p4, tr_p5 = st.tabs([
             "➕ Neues Prinzip hinzufügen", 
@@ -4145,7 +4263,7 @@ if selected_tab == "📜 Team-DNA":
                             st.rerun()
 
         with tr_p3:
-            st.markdown("##### 🔃 Reihenfolge der Prinzipien verschieben")
+            st.markdown("##### Reihenfolge der Prinzipien verschieben")
             prinzipien_pool = st.session_state.data.get("principles", [])
             if not prinzipien_pool:
                 st.info("Keine Prinzipien vorhanden.")
@@ -4173,7 +4291,7 @@ if selected_tab == "📜 Team-DNA":
 
         with tr_p4:
             prinzipien_pool = st.session_state.data.get("principles", [])
-            st.markdown("##### 🗑️ Einzelne oder ALLE Prinzipien löschen:")
+            st.markdown("##### Einzelne oder ALLE Prinzipien löschen:")
             alle_prinzipien_ok = st.checkbox("Ich bin sicher, dass ALLE Prinzipien gelöscht werden sollen", key="confirm_del_all_principles")
             if st.button("💥 Alle aktuellen Prinzipien auf einmal löschen (Leerer Neustart)", type="secondary", disabled=not alle_prinzipien_ok):
                 st.session_state.data["principles"] = []
@@ -4193,7 +4311,7 @@ if selected_tab == "📜 Team-DNA":
                     st.rerun()
 
         with tr_p5:
-            st.markdown("##### 💾 Datenbank-Sicherung (JSON Export & Import)")
+            st.markdown("##### Datenbank-Sicherung (JSON Export & Import)")
             json_str = json.dumps(st.session_state.data, indent=4, ensure_ascii=False)
             st.download_button(
                 label="📥 Aktuellen Datenstand herunterladen (.json)",
@@ -4217,7 +4335,7 @@ if selected_tab == "📜 Team-DNA":
 
 # --- 📐 TAB 1.8: STANDARDS & TAKTIKBOARD ---
 if selected_tab == "📐 Standards":
-    st.subheader("📐 Standard-Varianten & Taktikboard")
+    st.subheader("Standards & Taktikboard")
     st.caption("Unsere einstudierten Ecken, Freistöße und Einwürfe auf einen Blick!")
     
     standards_list = st.session_state.data.get("standards", [])
@@ -4242,11 +4360,11 @@ if selected_tab == "📐 Standards":
 
     if is_trainer:
         st.divider()
-        st.markdown("### 🛠️ Trainer-Verwaltung: Standards zeichnen & verwalten")
+        st.markdown("### Trainer-Verwaltung: Standards zeichnen & verwalten")
         st_tr1, st_tr2 = st.tabs(["✏️ Neue Variante zeichnen", "🗑️ Variante löschen"])
         
         with st_tr1:
-            st.markdown("##### 📐 Neue Standard-Variante anlegen")
+            st.markdown("##### Neue Standard-Variante anlegen")
             s_title = st.text_input("Name der Variante (z.B. 'Ecke Kurz - Alpha'):", key="std_title")
             c_s1, c_s2 = st.columns(2)
             s_type = c_s1.selectbox("Typ:", ["Ecke Links", "Ecke Rechts", "Freistoß", "Einwurf"], key="std_type")
@@ -4254,7 +4372,7 @@ if selected_tab == "📐 Standards":
             s_desc = st.text_area("Laufwege & Aufgaben (Wer läuft wohin?):", key="std_desc")
             
             st.markdown("---")
-            st.markdown("##### 🎨 Taktik-Spielfeld & Zeichenbrett")
+            st.markdown("##### Taktik-Spielfeld & Zeichenbrett")
             
             render_html5_taktikboard()
 
@@ -4290,7 +4408,7 @@ if selected_tab == "📐 Standards":
                     st.rerun()
 
         with st_tr2:
-            st.markdown("##### 🗑️ Bestehende Standard-Varianten löschen:")
+            st.markdown("##### Bestehende Standard-Varianten löschen:")
             if not standards_list:
                 st.info("Keine Varianten vorhanden.")
             else:
@@ -4305,7 +4423,7 @@ if selected_tab == "📐 Standards":
 
 # --- 🔍 TAB 2: SPIELER-PROFILE (FUT + RADAR-CHART + BADGES + FORMKURVE) ---
 if selected_tab == "🔍 Spieler-Profile" and is_trainer:
-    st.subheader("🔍 Alsterbrüder Spieler-Profile, FUT-Cards & Radar")
+    st.subheader("Spieler-Profile")
     if not nur_spieler:
         st.info("Keine Spieler im Kader hinterlegt.")
     else:
@@ -4360,24 +4478,24 @@ if selected_tab == "🔍 Spieler-Profile" and is_trainer:
         c_card, c_right = st.columns([1, 2])
         with c_card:
             zeige_html(card_html, height=380, auto_hoehe=True)
-            st.markdown("##### 🎖️ Erfolge & Auszeichnungen:")
+            st.markdown("##### Erfolge & Auszeichnungen:")
             if stats["Badges"]:
                 st.write(" ".join([f"`{b}`" for b in stats["Badges"]]))
             else: st.caption("Noch keine Spezial-Badges freigeschaltet.")
             _ep_gesamt = gesamt_ep(p)
-            st.info(f"**Alsterbrüder-Rang:** {berechne_level(_ep_gesamt)} (`{_ep_gesamt} EP`, davon {anwesenheits_ep(p)} aus der Anwesenheit)")
+            st.info(f"**Alsterbrüder-Rang:** {berechne_level(_ep_gesamt)} (`{_ep_gesamt} EP`, davon {anwesenheits_ep(p)} aus Trainings)")
             if is_trainer:
                 with st.expander("🧮 EP-Berechnung im Detail (nur Trainer)"):
                     st.dataframe(pd.DataFrame(ep_aufschluesselung(p)), hide_index=True, use_container_width=True,
                                  column_config={"EP": st.column_config.NumberColumn("EP", format="%d")})
-                    st.caption("Anwesenheits-EP werden aus den Terminen berechnet: Jeder besuchte Termin zählt mit dem Club, in dem der Spieler an dem Tag war. "
+                    st.caption("Anwesenheits-EP zählen nur Trainings (keine Spiele, keine Events): Jedes besuchte Training zählt mit der Trainingsquote, die der Spieler an dem Tag hatte. "
                                "Challenges und Quiz sind mit ihren aktuellen Punkten aus dem Katalog bewertet.")
 
         with c_right:
-            st.markdown("### 🕸️ Skill-Profile vs. Team-Durchschnitt")
+            st.markdown("### Skill-Profile vs. Team-Durchschnitt")
             zeige_fut_radar(p, fut)
             
-            st.markdown("### 📈 Formkurve (Letzte 5 Einheiten)")
+            st.markdown("### Formkurve (Letzte 5 Einheiten)")
             # Nur echte Trainingseinheiten filtern
             tr_history = [t for t in p.get("training", []) if str(t.get("type", "")).strip().lower() == "training"]
             if tr_history:
@@ -4389,14 +4507,14 @@ if selected_tab == "🔍 Spieler-Profile" and is_trainer:
                     "Datum": [t.get("date", f"E-{i+1}") for i, t in enumerate(last_5)],
                     "Status": [100 if t["present"] else 0 for t in last_5]
                 })
-                fig_curve = px.line(chart_data, x="Datum", y="Status", markers=True, color_discrete_sequence=["#1e3a8a"])
+                fig_curve = px.line(chart_data, x="Datum", y="Status", markers=True, color_discrete_sequence=["#6c63d9"])
                 fig_curve.update_layout(yaxis=dict(title=None, tickmode="array", tickvals=[0, 100], ticktext=["Abwesend ❌", "Anwesend ⚽"], range=[-15, 115]), xaxis_title=None, height=180, plot_bgcolor="rgba(0,0,0,0)", margin=dict(l=0,r=0,t=10,b=0))
                 zeige_diagramm(fig_curve)
             else: st.caption("Noch keine Trainingsdaten geloggt.")
 
 # --- TAB 3: SPIELÜBERSICHT ---
 if selected_tab == "📖 Spielübersicht":
-    st.subheader("📖 Historische Spielübersicht")
+    st.subheader("Spielübersicht")
     spiele_set = set()
     for p in st.session_state.data["players"]:
         for m in p.get("matches", []):
@@ -4414,16 +4532,16 @@ if selected_tab == "📖 Spielübersicht":
                 sel_res_blau = p_match.get("team_blau_results", p_match.get("team_a_results", ["-"]*4))
                 sel_res_gelb = p_match.get("team_gelb_results", p_match.get("team_b_results", ["-"]*4))
                 break
-        st.divider(); st.markdown(f"### ⚽ {sel_art} gegen **{sel_gegner}**\nSpieltag vom: **{sel_datum}**")
+        st.divider(); st.markdown(f"### {sel_art} gegen **{sel_gegner}**\nSpieltag vom: **{sel_datum}**")
         res_col1, res_col2 = st.columns(2)
         with res_col1:
-            st.markdown("<div style='color:#1e3a8a; font-weight:bold; margin-bottom:5px;'>🔵 Team Blau (4 Spiele):</div>", unsafe_allow_html=True)
+            st.markdown("<div style='color:#3b82f6; font-weight:bold; margin-bottom:5px;'>🔵 Team Blau (4 Spiele):</div>", unsafe_allow_html=True)
             txt_blau = " | ".join([f'<b>Sp. {i+1}:</b> {esc(r)}' for i, r in enumerate(sel_res_blau)])
-            st.markdown(f"<div style='background-color:#eff6ff; border-left:4px solid #1e3a8a; padding:8px; border-radius:4px;'>{txt_blau}</div>", unsafe_allow_html=True)
+            st.markdown(f"<div style='background-color:rgba(59,130,246,0.10); border:1px solid rgba(59,130,246,0.35); padding:8px 12px; border-radius:10px;'>{txt_blau}</div>", unsafe_allow_html=True)
         with res_col2:
-            st.markdown("<div style='color:#b45309; font-weight:bold; margin-bottom:5px;'>🟡 Team Gelb (4 Spiele):</div>", unsafe_allow_html=True)
+            st.markdown("<div style='color:#d99a00; font-weight:bold; margin-bottom:5px;'>🟡 Team Gelb (4 Spiele):</div>", unsafe_allow_html=True)
             txt_gelb = " | ".join([f'<b>Sp. {i+1}:</b> {esc(r)}' for i, r in enumerate(sel_res_gelb)])
-            st.markdown(f"<div style='background-color:#fffbef; border-left:4px solid #b45309; padding:8px; border-radius:4px;'>{txt_gelb}</div>", unsafe_allow_html=True)
+            st.markdown(f"<div style='background-color:rgba(253,195,0,0.12); border:1px solid rgba(253,195,0,0.45); padding:8px 12px; border-radius:10px;'>{txt_gelb}</div>", unsafe_allow_html=True)
         match_details = []
         for p in nur_spieler:
             p_match = next((m for m in p.get("matches", []) if m.get("date") == sel_datum and m.get("opponent") == sel_gegner), None)
@@ -4440,7 +4558,7 @@ if selected_tab == "📖 Spielübersicht":
 
 # --- TAB 3.5: CHALLENGE & TAKTIK-QUIZ (INKLUSIVE ECHTER GEMINI KI) ---
 if selected_tab == "🎮 Challenge & Quiz":
-    st.subheader("🎮 Alsterbrüder Skill-Challenges & Dynamisches Taktik-Quiz")
+    st.subheader("Challenges & Taktik-Quiz")
     c_sub1, c_sub2 = st.tabs(["⚡ Wochen-Challenge", "🧩 Taktik-Quiz"])
     
     with c_sub1:
@@ -4456,7 +4574,7 @@ if selected_tab == "🎮 Challenge & Quiz":
         aktive_challenges = [c for c in challenge_katalog if c["id"] in active_ch_ids]
         
         if aktive_challenges:
-            st.markdown("### 🎯 Aktuelle Wochen-Aufgaben")
+            st.markdown("### Aktuelle Wochen-Aufgaben")
             for c in aktive_challenges:
                 st.info(f"**{c['title']}**\n\nBelohnung: `+{c.get('points', 25)} EP`")
         else:
@@ -4464,7 +4582,7 @@ if selected_tab == "🎮 Challenge & Quiz":
 
         if is_trainer:
             st.markdown("---")
-            st.markdown("#### 🛠️ Trainer-Verwaltung für Wochen-Challenges")
+            st.markdown("#### Trainer-Verwaltung für Wochen-Challenges")
             ch_tr_1, ch_tr_2, ch_tr_3, ch_tr_4 = st.tabs([
                 "🗓️ Wochen-Challenge aus Katalog wählen", 
                 "🤖 Live Gemini-KI nach Ideen fragen",
@@ -4473,7 +4591,7 @@ if selected_tab == "🎮 Challenge & Quiz":
             ])
             
             with ch_tr_1:
-                st.markdown("##### 🗓️ Aktive Wochen-Challenges festlegen")
+                st.markdown("##### Aktive Wochen-Challenges festlegen")
                 if not challenge_katalog: st.warning("Katalog ist leer.")
                 else:
                     # Anzeige ohne Nummern und ohne Wochen-Zähler; intern wird weiter über die ID gearbeitet
@@ -4499,7 +4617,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                         st.rerun()
 
             with ch_tr_2:
-                st.markdown("##### 🤖 Echte Google Gemini-KI um neue Challenges bitten")
+                st.markdown("##### Echte Google Gemini-KI um neue Challenges bitten")
                 if gemini_key:
                     st.caption("🟢 Live Gemini KI aktiv & einsatzbereit")
                 else:
@@ -4537,7 +4655,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                             st.rerun()
 
             with ch_tr_3:
-                st.markdown("##### ✏️ Eigenen Challenge-Entwurf erstellen")
+                st.markdown("##### Eigenen Challenge-Entwurf erstellen")
                 with st.form("neue_ch_form"):
                     m_title = st.text_input("Aufgabe für die Jungs (z.B. '100x Ball hochhalten'):")
                     m_pts = st.number_input("Punkte (EP):", min_value=5, max_value=100, value=25)
@@ -4552,7 +4670,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                             st.rerun()
 
             with ch_tr_4:
-                st.markdown("##### 🗂️ Gesamter Challenge-Katalog:")
+                st.markdown("##### Gesamter Challenge-Katalog:")
                 if not challenge_katalog:
                     st.write("Dein Katalog ist leer.")
                 else:
@@ -4607,12 +4725,12 @@ if selected_tab == "🎮 Challenge & Quiz":
             st.info("🔒 Logge dich in der Sidebar als Spieler ein, um die Challenges abzuhaken.")
 
     with c_sub2:
-        st.markdown("### 🧩 Taktik-Quiz & Punkte-Konto")
+        st.markdown("### Taktik-Quiz & Punkte-Konto")
         master_katalog = st.session_state.data.get("quiz_pool", [])
         aktive_ids = st.session_state.data.get("active_quiz_ids", [])
         
         if is_trainer:
-            st.markdown("#### 🛠️ Trainer-Verwaltung für Quiz & Fragenkatalog")
+            st.markdown("#### Trainer-Verwaltung für Quiz & Fragenkatalog")
             tr_q_tab1, tr_q_tab2, tr_q_tab3, tr_q_tab4 = st.tabs([
                 "🗓️ Wochen-Fragen aus Katalog wählen", 
                 "🤖 Live Gemini-KI nach Fragen fragen",
@@ -4621,7 +4739,7 @@ if selected_tab == "🎮 Challenge & Quiz":
             ])
             
             with tr_q_tab1:
-                st.markdown("##### 🗓️ Aktive Wochen-Fragen auswählen")
+                st.markdown("##### Aktive Wochen-Fragen auswählen")
                 if not master_katalog:
                     st.warning("Dein Fragenkatalog ist noch leer.")
                 else:
@@ -4647,7 +4765,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                         st.rerun()
 
             with tr_q_tab2:
-                st.markdown("##### 🤖 Echte Google Gemini-KI um Taktikfragen bitten")
+                st.markdown("##### Echte Google Gemini-KI um Taktikfragen bitten")
                 if gemini_key:
                     st.caption("🟢 Live Gemini KI aktiv & einsatzbereit")
                 else:
@@ -4688,7 +4806,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                             st.rerun()
 
             with tr_q_tab3:
-                st.markdown("##### ✏️ Eigenen Frage-Entwurf zum Katalog hinzufügen")
+                st.markdown("##### Eigenen Frage-Entwurf zum Katalog hinzufügen")
                 with st.form("neue_frage_form"):
                     m_q = st.text_input("Deine Taktikfrage:")
                     m_a = st.text_input("Antwort A:")
@@ -4716,7 +4834,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                             st.rerun()
 
             with tr_q_tab4:
-                st.markdown("##### 🗂️ Alle Fragen im Gesamtkatalog:")
+                st.markdown("##### Alle Fragen im Gesamtkatalog:")
                 if not master_katalog: 
                     st.write("Katalog ist leer.")
                 else:
@@ -4781,7 +4899,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                     st.markdown(f"**Hi {logged_in_player['name']}, hier sind deine offenen Wochen-Fragen:**")
                     user_answers = {}
                     for q in unsolved_questions:
-                        st.markdown(f"##### ❓ {q['question']} (`+{q.get('points', 10)} EP`)")
+                        st.markdown(f"##### {q['question']} (`+{q.get('points', 10)} EP`)")
                         user_answers[q["id"]] = st.radio("Wähle deine Antwort:", q["options"], key=f"user_q_{q['id']}", index=None)
                         st.write("")
                     
@@ -4833,10 +4951,10 @@ def zeige_video(url):
         st.error("Das Video konnte nicht geladen werden. Bitte prüfe den Link.")
 
 if selected_tab == "🎥 Videoanalyse":
-    st.subheader("🎥 Taktische Videoanalyse & Coaching-Notizen")
+    st.subheader("Videoanalyse & Coaching-Notizen")
     
     if is_trainer and not logged_in_player:
-        st.markdown("#### 👨‍🍳 Trainer-Panel: Video-Archiv der Spieler")
+        st.markdown("#### Trainer-Panel: Video-Archiv der Spieler")
         if not nur_spieler:
             st.info("Keine Spieler im Kader hinterlegt.")
         else:
@@ -4845,7 +4963,7 @@ if selected_tab == "🎥 Videoanalyse":
             videos = video_liste(p_obj)
 
             with st.form("neues_video_form", clear_on_submit=True):
-                st.markdown("##### ➕ Neues Video hinzufügen")
+                st.markdown("##### Neues Video hinzufügen")
                 f1, f2 = st.columns([1, 2])
                 v_datum = f1.date_input("Datum:", value=datetime.today())
                 v_titel = f2.text_input("Titel:", placeholder="z. B. Spiel gegen VfL, 2. Halbzeit")
@@ -4863,7 +4981,7 @@ if selected_tab == "🎥 Videoanalyse":
                         if speichere_daten(st.session_state.data):
                             st.success(f"Video für {sel_v_player} gespeichert!")
 
-            st.markdown(f"##### 🗂️ Archiv von {sel_v_player} ({len(videos)} Videos)")
+            st.markdown(f"##### Archiv von {sel_v_player} ({len(videos)} Videos)")
             if not videos:
                 st.info("Noch keine Videos hinterlegt.")
             for v in videos:
@@ -4880,7 +4998,7 @@ if selected_tab == "🎥 Videoanalyse":
                         st.rerun()
                 
     elif logged_in_player:
-        st.markdown(f"#### 👋 Hi {logged_in_player['name']}, hier sind deine persönlichen Analysen:")
+        st.markdown(f"#### Hi {logged_in_player['name']}, hier sind deine persönlichen Analysen:")
         
         # Älterer Weg: lokale MP4-Datei im Ordner "videos" (falls vorhanden)
         lokales_video = os.path.join("videos", f"{logged_in_player['name'].lower()}.mp4")
@@ -4897,7 +5015,7 @@ if selected_tab == "🎥 Videoanalyse":
                 with c_v1:
                     zeige_video(v.get("url", ""))
                 with c_v2:
-                    st.markdown("##### 📝 Trainer-Notizen für dich:")
+                    st.markdown("##### Trainer-Notizen für dich:")
                     if v.get("notizen"):
                         st.info(v["notizen"])
                     else:
@@ -4905,7 +5023,7 @@ if selected_tab == "🎥 Videoanalyse":
 
 # --- TAB 4: KADER (TRAINER ONLY) ---
 if selected_tab == "🏃‍♂️ Kader" and is_trainer:
-    st.subheader("🏃‍♂️ Kader, Positions-Prios & PIN-Verwaltung")
+    st.subheader("Kader, Positionen & PINs")
     st.info("💡 Tipp: In der Spalte **PIN** kannst du jedem Spieler ein 4-stelliges Geheim-Passwort für sein Video- & Challenge-Login zuteilen. PINs werden verschlüsselt gespeichert und erscheinen danach nur noch als '🔒 gesetzt'. Zum Ändern einfach eine neue PIN eintippen.")
 
     def neue_pin_aus_tabelle(tabellen_wert, alte_pin):
@@ -4978,12 +5096,12 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
 
 # --- TAB 5: TRAINING & SPIEL LOGGEN ---
 if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and is_trainer:
-    st.subheader("📝 Trainings- & Spieltags-Log")
+    st.subheader("Training & Spieltag loggen")
     
     tab_tr_log, tab_match_log = st.tabs(["🏃‍♂️ Training loggen", "⚽ Spieltag loggen"])
     
     with tab_tr_log:
-        st.markdown("#### 🏃‍♂️ Trainingseinheit protokollieren")
+        st.markdown("#### Trainingseinheit protokollieren")
         
         # 1. Alle Datums-Einträge sammeln, die aus SpielerPlus-Imports stammen (Event-Type: "training")
         alle_tr_daten = set()
@@ -5021,7 +5139,7 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
             tr_kommentar = st.text_area("📝 Trainings-Notizen / Durchgeführte Übungen:", value=bisherige_notiz, placeholder="z. B. Schwerpunkt Gegenpressing. Passübung im Viertelfeld lief super, im Rondo noch zu viele Ballverluste.", key="tr_log_kommentar")
             
             st.divider()
-            st.markdown(f"#### 👥 Anwesenheit am {selected_tr_date_str} & 📸 Siegerfoto-Check")
+            st.markdown(f"#### Anwesenheit am {selected_tr_date_str} & 📸 Siegerfoto-Check")
             
             tr_spieler_daten = []
             
@@ -5160,7 +5278,7 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                 st.rerun()
 
     with tab_match_log:
-        st.markdown("#### ⚽ Spieltag Statistiken loggen")
+        st.markdown("#### Spieltag Statistiken loggen")
         c_meta1, c_meta2, c_meta3 = st.columns(3); m_datum = c_meta1.date_input("Datum Spiel", datetime.today()); m_type = c_meta2.selectbox("Spielart", ["Ligaspiel", "Testspiel"]); m_opponent = c_meta3.text_input("Gegner", placeholder="z.B. VfL Hamburg")
         col_blau, col_gelb = st.columns(2)
         with col_blau: st.markdown("<b>🔵 Team Blau Ergebnisse</b>", unsafe_allow_html=True); sub_b = st.columns(4); m_b1 = sub_b[0].text_input("Sp. 1", "0:0", key="b1"); m_b2 = sub_b[1].text_input("Sp. 2", "0:0", key="b2"); m_b3 = sub_b[2].text_input("Sp. 3", "0:0", key="b3"); m_b4 = sub_b[3].text_input("Sp. 4", "0:0", key="b4")
@@ -5190,9 +5308,9 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
 
 # --- TAB 6: KI TWIN-TEAMS + VOLLSTÄNDIGE ALGORITHMIK ---
 if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
-    st.subheader("🤖 KI Twin-Aufstellung")
+    st.subheader("KI Twin-Aufstellung")
     
-    st.markdown("#### 💾 Formations-Vorlagen")
+    st.markdown("#### Formations-Vorlagen")
     presets = st.session_state.data.get("formation_presets", {})
     preset_namen = ["-- Eigene Formation wählen --"] + list(presets.keys())
     
@@ -5232,7 +5350,7 @@ if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
             else:
                 st.error("Bitte einen Namen eingeben.")
 
-    st.markdown("#### ⚙️ Formations-Baukasten (Unabhängig pro Team)")
+    st.markdown("#### Formations-Baukasten (Unabhängig pro Team)")
     st.caption("Stelle für Team Blau und Gelb individuelle Formationen und Spieleranzahlen ein. Der TW ist immer gesetzt.")
     
     c_form_b, c_form_g = st.columns(2)
@@ -5285,7 +5403,7 @@ if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
     for p in def_g + mid_g + att_g:
         if p in POS_CONFIG: gewaehltes_layout_gelb.append({"id": p, "name": p, "x": POS_CONFIG[p]["x"], "y": POS_CONFIG[p]["y"], "prios": POS_CONFIG[p]["prios"]})
 
-    st.markdown("#### 📋 Kader-Zuweisung")
+    st.markdown("#### Kader-Zuweisung")
     zuweisungs_liste = []
     for p in nur_spieler:
         zuweisungs_liste.append({"ID": str(p["id"]), "Nr.": int(p["number"]) if str(p["number"]).isdigit() else None, "Name": p["name"], "Hauptposition": p["positions"][0] if p["positions"] else "-", "Zuweisung / Status": st.session_state.zuweisungen.get(str(p["id"]), "🤖 KI entscheidet")})
@@ -5399,7 +5517,7 @@ if selected_tab == "🤖 KI Twin-Teams" and is_trainer:
 
 # --- TAB 7: SPIELERPLUS IMPORT (TRAINER ONLY) ---
 if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
-    st.subheader("📥 Massen-Import (SpielerPlus CSV)")
+    st.subheader("Import aus SpielerPlus")
     hochgeladene_datei = st.file_uploader("Datei auswählen", type=["csv", "xlsx"])
     if hochgeladene_datei is not None:
         try:
@@ -5421,7 +5539,7 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
             typ_sp = c4.selectbox("Event-Typ Spalte", spalten, index=f_sp(["event_type", "typ", "art"]))
             
             st.divider()
-            st.markdown("#### 🔄 Namens-Zuordnung überprüfen")
+            st.markdown("#### Namens-Zuordnung überprüfen")
             st.caption("Prüfe, ob die Namen aus der CSV-Datei korrekt mit deinen Spielern verknüpft sind.")
             
             # Alle einzigartigen Namen aus der CSV holen
@@ -5503,7 +5621,7 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
 
 # # --- TAB 8: MAẞGESCHNEIDERTER KI 5-PHASEN TRAININGSPLANER ---
 if selected_tab == "📋 Trainingsplaner" and is_trainer:
-    st.subheader("📋 Interaktiver Alsterbrüder 5-Phasen-Trainingsplaner")
+    st.subheader("5-Phasen-Trainingsplaner")
     st.caption("Massgeschneidert auf deinen Platz: Feld, Material und Dauer stellst du unter ⚙️ Rahmenbedingungen ein.")
 
 
@@ -5515,13 +5633,13 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
         ])
     
     with p_tab_draw:
-        st.markdown("### 🎨 Taktik-Skizzen für deine Übungen zeichnen")
+        st.markdown("### Taktik-Skizzen für deine Übungen zeichnen")
         st.caption("Nutze das Board, um eigene Skizzen zu erstellen. Klicke im Board auf '⚽ An Übung senden', kopiere den Code und verknüpfe ihn direkt mit einer Übung.")
         
         render_html5_taktikboard()
         
         st.divider()
-        st.markdown("#### 🔗 Skizze aus Board einer Übung zuweisen")
+        st.markdown("#### Skizze aus Board einer Übung zuweisen")
         
         db_exercises = st.session_state.data.get("exercises", [])
         
@@ -5571,7 +5689,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                     st.rerun()
 
     with p_tab_pdf:
-        st.markdown("### 🧱 Stelle deine heutige Einheit zusammen")
+        st.markdown("### Stelle deine heutige Einheit zusammen")
         st.caption("Wähle aus deiner Datenbank für jede der 5 Phasen die passende Übung aus.")
 
         db_exercises = st.session_state.data.get("exercises", [])
@@ -5586,7 +5704,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
                 plan_datum = st.date_input("Datum des Trainings:")
 
             st.divider()
-            st.markdown("##### 🔍 Übungssammlung für heutigen Kader filtern:")
+            st.markdown("##### Übungssammlung für heutigen Kader filtern:")
             b_f1, b_f2 = st.columns([1.5, 1])
             with b_f1:
                 b_sp_bereich = st.slider("Spieleranzahl-Bereich:", min_value=4, max_value=max(30, len(nur_spieler)), value=(6, 20), key="baukasten_sp_slider")
@@ -5684,7 +5802,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
         with c_col2:
             anzahl_tw = st.selectbox("Verfügbare Torhüter (TW):", ["Egal", "Ohne TW (0)", "1 TW", "2 TW"], index=0, key="gen_tw_select")
 
-        st.markdown("##### ⚙️ Welche Phasen sollen neu generiert werden?")
+        st.markdown("##### Welche Phasen sollen neu generiert werden?")
         ch_col1, ch_col2, ch_col3, ch_col4, ch_col5 = st.columns(5)
         p1_active = ch_col1.checkbox("Phase 1\n(Aufwärmen)", value=True)
         p2_active = ch_col2.checkbox("Phase 2\n(Passspiel)", value=True)
@@ -5734,7 +5852,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
         # ANZEIGE DES KI-GENERIEREN PLANS
         if "aktueller_ki_plan" in st.session_state and st.session_state.aktueller_ki_plan:
             st.divider()
-            st.markdown(f"### 📋 Dein aktueller Trainingsplan ({anzahl_sp} Spieler)")
+            st.markdown(f"### Dein aktueller Trainingsplan ({anzahl_sp} Spieler)")
             
             for idx, ph in enumerate(st.session_state.aktueller_ki_plan):
                 with st.container(border=True):
@@ -5786,7 +5904,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
 
             # CHAT-EINGABE FÜR ANPASSUNGEN
             st.divider()
-            st.markdown("### 💬 Passt was nicht? Diskutiere mit Gemini:")
+            st.markdown("### Passt was nicht? Diskutiere mit Gemini:")
             user_chat_msg = st.chat_input("Änderungswunsch eingeben (z. B. 'Mach Phase 3 zu einem 4v2 Rondo')...")
             if user_chat_msg:
                 with st.spinner("🤖 Gemini passt deinen Trainingsplan an..."):
@@ -5798,7 +5916,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
 
     # 2. ÜBUNGSSAMMLUNG (ANZEIGE & DETAIL-BEARBEITUNG)
     with p_tab_db:
-        st.markdown("#### 🗂️ Gespeicherte Übungssammlung")
+        st.markdown("#### Gespeicherte Übungssammlung")
         
         db_exercises_offline = st.session_state.data.get("exercises", [])
         if db_exercises_offline:
@@ -5958,7 +6076,7 @@ if selected_tab == "📋 Trainingsplaner" and is_trainer:
         render_ki_anpassen_bereich(gemini_key)
 # --- TAB: TERMINE & ZU-/ABSAGEN ---
 if selected_tab == "📅 Termine":
-    st.subheader("📅 Termine & Zu-/Absagen")
+    st.subheader("Termine & Zu-/Absagen")
     # Neueste Antworten anderer (z. B. Eltern) holen, bevor etwas angezeigt wird
     fuehre_termin_antworten_zusammen(st.session_state.data)
     alle_termine = sorted(st.session_state.data.setdefault("termine", []), key=lambda t: (t.get("datum", ""), t.get("beginn", "")))
@@ -6023,7 +6141,7 @@ if selected_tab == "📅 Termine":
 
         # Kalenderexport (.ics) – Spieler bekommen nur die Termine, für die sie eingeplant sind
         st.divider()
-        st.markdown("#### 📲 Termine in den Handykalender übernehmen")
+        st.markdown("#### Termine in den Handykalender übernehmen")
         export_termine = [t for t in alle_termine if termin_datum(t) and termin_datum(t) >= heute - timedelta(days=7)]
         if logged_in_player and not is_trainer:
             export_termine = [t for t in export_termine if spieler_status(t, logged_in_player["id"]) != "nicht_nominiert"]
@@ -6191,7 +6309,7 @@ if selected_tab == "📅 Termine":
 
                 if termin_datum(t) <= heute and not t.get("ausgefallen"):
                     st.divider()
-                    st.markdown("#### 📥 In die Anwesenheit übernehmen")
+                    st.markdown("#### In die Anwesenheit übernehmen")
                     st.caption("Trainings und Spiele übernimmt die App automatisch ab Terminbeginn (Live-Beteiligung). "
                                "Dabei werden nur fehlende Einträge ergänzt: Was schon aus SpielerPlus importiert ist, bleibt unverändert. "
                                "Korrekturen hier unter „Rückmeldungen speichern“ werden direkt in die Anwesenheit nachgezogen.")
@@ -6289,7 +6407,7 @@ if selected_tab == "📅 Termine":
 
 # --- TAB 9: LIGA-ZENTRALE ---
 if selected_tab == "🏆 Liga-Zentrale":
-    st.subheader("🏆 Liga-Zentrale")
+    st.subheader("Liga-Zentrale")
     st.link_button("👕 Unsere Mannschaftsseite auf fussball.de", FUSSBALL_DE_MANNSCHAFT_URL)
 
     # Offizielle fussball.de-Widgets (Tabelle, Spiele). Der Code kommt aus dem
