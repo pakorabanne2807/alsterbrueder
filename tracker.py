@@ -1897,7 +1897,7 @@ def generiere_echte_ki_challenges(thema, api_key, prinzipien=None, uebungen=None
                   "Im Feld \"bezug\" nennst du kurz, an welches Prinzip oder welche Übung die Challenge anknüpft (oder \"-\").\n"
                   "Beispiel-Format:\n"
                   "[\n"
-                  "  {\"title\": \"100x Jonglieren ohne Bodenkontakt\", \"points\": 25, \"bezug\": \"-\"}\n"
+                  "  {\"title\": \"100x Jonglieren ohne Bodenkontakt\", \"points\": 15, \"bezug\": \"-\"}\n"
                   "]")
         raw_text = get_gemini_json_text(prompt, api_key)
         
@@ -4228,19 +4228,19 @@ def berechne_fut_karte(p, stats):
 
     # Weichenstellung: Torwart oder Feldspieler
     if pos_main == "TW":
-        lbl_1, val_1, avg_1 = "DIV", pac, avg_pac
-        lbl_2, val_2, avg_2 = "HAN", sho, avg_sho
-        lbl_3, val_3, avg_3 = "KIC", pas, avg_pas
+        lbl_1, val_1, avg_1 = "HEC", pac, avg_pac
+        lbl_2, val_2, avg_2 = "FAN", sho, avg_sho
+        lbl_3, val_3, avg_3 = "ABS", pas, avg_pas
         lbl_4, val_4, avg_4 = "REF", dri, avg_dri
-        lbl_5, val_5, avg_5 = "SPD", df_val, avg_def
-        lbl_6, val_6, avg_6 = "POS", phy, avg_phy
+        lbl_5, val_5, avg_5 = "TEM", df_val, avg_def
+        lbl_6, val_6, avg_6 = "STE", phy, avg_phy
     else:
-        lbl_1, val_1, avg_1 = "PAC", pac, avg_pac
-        lbl_2, val_2, avg_2 = "SHO", sho, avg_sho
+        lbl_1, val_1, avg_1 = "TEM", pac, avg_pac
+        lbl_2, val_2, avg_2 = "SCH", sho, avg_sho
         lbl_3, val_3, avg_3 = "PAS", pas, avg_pas
         lbl_4, val_4, avg_4 = "DRI", dri, avg_dri
-        lbl_5, val_5, avg_5 = "DEF", df_val, avg_def
-        lbl_6, val_6, avg_6 = "PHY", phy, avg_phy
+        lbl_5, val_5, avg_5 = "ABW", df_val, avg_def
+        lbl_6, val_6, avg_6 = "KÖR", phy, avg_phy
 
     card_html = f"""
     <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&display=swap" rel="stylesheet">
@@ -4487,8 +4487,8 @@ def ep_aufschluesselung(spieler):
                        "EP": q_ep})
     fotos = int(spieler.get("winner_pics_count", 0) or 0)
     if fotos:
-        zeilen.append({"Quelle": "📸 Siegerfotos", "Berechnung": f"{fotos} × 15 EP", "EP": fotos * 15})
-    rest = gespeichert - ch_ep - q_ep - fotos * 15
+        zeilen.append({"Quelle": "📸 Siegerfotos", "Berechnung": f"{fotos} × {SIEGERFOTO_EP} EP", "EP": fotos * SIEGERFOTO_EP})
+    rest = gespeichert - ch_ep - q_ep - fotos * SIEGERFOTO_EP
     if rest:
         zeilen.append({"Quelle": "❔ Sonstige/Rest", "Berechnung": "nicht eindeutig zuzuordnen (z. B. gelöschte Aufgaben, später geänderte Punkte)", "EP": rest})
     zeilen.append({"Quelle": "Σ Gesamt", "Berechnung": f"{gespeichert} gespeichert + {anwesenheits_ep(spieler)} aus Trainings", "EP": gesamt_ep(spieler)})
@@ -4502,7 +4502,11 @@ def gesamt_ep(spieler):
 # Pro Spieler zwei Felder: "skill_bonus" (Punkte je Skill) und "ep_verteilt" (schon eingelöste EP).
 # Eine bestätigte Verteilung ist endgültig. Das Level hängt weiter an allen verdienten EP.
 EP_PRO_SKILLPUNKT = 10
+SIEGERFOTO_EP = 5             # EP je Siegerfoto (von Pascal am 30.12.2026 von 15 auf 5 gesenkt)
+CHALLENGE_EP_STANDARD = 15    # Vorschlag für neue Challenges (vorher 25); bestehende Challenges behalten ihre Punkte
 SKILL_SCHLUESSEL = ["PAC", "SHO", "PAS", "DRI", "DEF", "PHY"]
+# Deutsche Abkürzungen nur für die Anzeige (die Schlüssel in den Daten bleiben englisch)
+SKILL_ANZEIGE = {"PAC": "TEM", "SHO": "SCH", "PAS": "PAS", "DRI": "DRI", "DEF": "ABW", "PHY": "KÖR"}
 
 def skill_bonus(spieler):
     """Von Spieler selbst verteilte Bonuspunkte je Skill (fehlt das Feld, überall 0)."""
@@ -5287,7 +5291,7 @@ if selected_tab == "🔍 Spieler-Profile" and is_trainer:
             st.info(f"**Alsterbrüder-Rang:** {berechne_level(_ep_gesamt)} (`{_ep_gesamt} EP`, davon {anwesenheits_ep(p)} aus Trainings)")
             _p_bonus = skill_bonus(p)
             if any(_p_bonus.values()):
-                st.caption("⭐ Selbst verteilte Skillpunkte: " + ", ".join(f"{k} +{v}" for k, v in _p_bonus.items() if v)
+                st.caption("⭐ Selbst verteilte Skillpunkte: " + ", ".join(f"{SKILL_ANZEIGE[k]} +{v}" for k, v in _p_bonus.items() if v)
                            + f" ({int(p.get('ep_verteilt', 0) or 0)} EP eingelöst)")
             if is_trainer:
                 with st.expander("🧮 EP-Berechnung im Detail (nur Trainer)"):
@@ -5446,7 +5450,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                     for idx, ki_c in enumerate(st.session_state.fresh_gemini_challenges):
                         # Defensive Aufstellung: Falls die KI einen anderen Key-Namen erfindet
                         c_title = ki_c.get('title', ki_c.get('aufgabe', ki_c.get('name', 'Taktik-Challenge')))
-                        c_points = int(ki_c.get('points', ki_c.get('punkte', 25)))
+                        c_points = int(ki_c.get('points', ki_c.get('punkte', CHALLENGE_EP_STANDARD)))
                         
                         c_bezug = str(ki_c.get('bezug', '') or '').strip()
                         bezug_zeile = f"\n\n• **Bezug:** {c_bezug}" if c_bezug and c_bezug != "-" else ""
@@ -5463,7 +5467,7 @@ if selected_tab == "🎮 Challenge & Quiz":
                 st.markdown("##### Eigenen Challenge-Entwurf erstellen")
                 with st.form("neue_ch_form"):
                     m_title = st.text_input("Aufgabe für die Jungs (z.B. '100x Ball hochhalten'):")
-                    m_pts = st.number_input("Punkte (EP):", min_value=5, max_value=100, value=25)
+                    m_pts = st.number_input("Punkte (EP):", min_value=5, max_value=100, value=CHALLENGE_EP_STANDARD)
                     if st.form_submit_button("💾 Im Katalog speichern", type="primary"):
                         if not m_title.strip(): st.error("Titel fehlt!")
                         else:
@@ -5860,7 +5864,7 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
     # Sortierung wählbar machen (Klick auf die Spaltenköpfe geht nicht, weil man in der Tabelle Zeilen hinzufügen kann)
     sortier_spalten = [s for s in kader_df.columns if s not in ("ID", "PIN")] if not kader_df.empty else ["Nr."]
     sort_c1, sort_c2 = st.columns([3, 1])
-    sortier_spalte = sort_c1.selectbox("Sortieren nach", sortier_spalten, index=sortier_spalten.index("Nr.") if "Nr." in sortier_spalten else 0, key="kader_sortier_spalte")
+    sortier_spalte = sort_c1.selectbox("Sortieren nach", sortier_spalten, format_func=lambda s: SKILL_ANZEIGE.get(s, s), index=sortier_spalten.index("Nr.") if "Nr." in sortier_spalten else 0, key="kader_sortier_spalte")
     sortier_absteigend = sort_c2.toggle("Absteigend", value=False, key="kader_sortier_absteigend")
     if not kader_df.empty:
         kader_df = kader_df.sort_values(
@@ -5878,6 +5882,7 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
         "Prio 3": st.column_config.SelectboxColumn(options=["-"] + POSITIONS),
         "Prio 4": st.column_config.SelectboxColumn(options=["-"] + POSITIONS),
         "Prio 5": st.column_config.SelectboxColumn(options=["-"] + POSITIONS),
+        **{k: st.column_config.NumberColumn(SKILL_ANZEIGE[k]) for k in SKILL_SCHLUESSEL},
         "PIN": st.column_config.TextColumn("PIN (Login)", max_chars=10, help="Neue PIN eintippen, um sie zu ändern. '🔒 gesetzt' heißt: PIN ist hinterlegt (verschlüsselt). Feld leeren = PIN löschen.")
     }, num_rows="dynamic", use_container_width=True)
     
@@ -6053,7 +6058,7 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                     use_container_width=True
                 )
             
-            st.caption("📸 Siegerfotos werden pro Training gespeichert. Ein neues Häkchen zählt +1 Foto und +15 EP, ein entferntes Häkchen zieht beides wieder ab. "
+            st.caption(f"📸 Siegerfotos werden pro Training gespeichert. Ein neues Häkchen zählt +1 Foto und +{SIEGERFOTO_EP} EP, ein entferntes Häkchen zieht beides wieder ab. "
                        "Erneutes Speichern zählt nichts doppelt.")
             nur_vermerken = st.checkbox(
                 "Siegerfotos nur vermerken, nicht zählen (für Fotos, die schon vor dieser Änderung gezählt wurden)",
@@ -6111,7 +6116,7 @@ if (selected_tab in ["⚽ Spiel loggen", "📝 Loggen (Training & Spiel)"]) and 
                             if not nur_vermerken:
                                 schritt = 1 if is_winner else -1
                                 sp["winner_pics_count"] = max(sp.get("winner_pics_count", 0) + schritt, 0)
-                                sp["points"] = max(sp.get("points", 0) + 15 * schritt, 0)  # ±15 EP für das Siegerfoto
+                                sp["points"] = max(sp.get("points", 0) + SIEGERFOTO_EP * schritt, 0)  # ±SIEGERFOTO_EP für das Siegerfoto
                                 siegerfotos_geaendert += 1
                             
                 berechne_statistiken.clear()
@@ -6472,6 +6477,29 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
         except Exception as e: st.error(f"Fehler: {e}")
 
     st.write(""); st.divider(); st.markdown("### ⚠️ Gefahrenzone")
+
+    # Einmalige Umrechnung alter Siegerfotos von 15 auf 5 EP (von Pascal am 30.12.2026 freigegeben).
+    # Der Eintrag "migrationen" in den Daten merkt sich, dass sie schon gelaufen ist, damit nichts doppelt abgezogen wird.
+    erledigte_migrationen = st.session_state.data.get("migrationen", [])
+    if "siegerfoto_5ep" not in erledigte_migrationen:
+        abzug_liste = [(p, int(p.get("winner_pics_count", 0) or 0) * 10) for p in nur_spieler if int(p.get("winner_pics_count", 0) or 0) > 0]
+        with st.expander("📸 Alte Siegerfotos einmalig auf 5 EP umrechnen"):
+            st.caption("Früher gab es 15 EP pro Siegerfoto, jetzt 5. Hier werden jedem Spieler pro bisherigem Foto einmalig 10 EP abgezogen (nie unter 0). "
+                       "Das geht nur ein einziges Mal. Lade vorher am besten unter „📜 Team-DNA“ ein Backup herunter.")
+            if abzug_liste:
+                st.dataframe(pd.DataFrame([{"Spieler": p["name"], "Siegerfotos": int(p.get("winner_pics_count", 0) or 0),
+                                            "EP vorher": gesamt_ep(p), "Abzug": abzug, "EP nachher": gesamt_ep(p) - min(abzug, int(p.get("points", 0) or 0))}
+                                           for p, abzug in abzug_liste]), hide_index=True, use_container_width=True)
+            else:
+                st.info("Kein Spieler hat bisher Siegerfotos, es gibt nichts abzuziehen.")
+            foto_ok = st.checkbox("Ich will die Siegerfoto-EP jetzt einmalig umrechnen", key="confirm_siegerfoto_umrechnung")
+            if st.button("📸 Jetzt umrechnen", type="primary", disabled=not foto_ok):
+                for p, abzug in abzug_liste:
+                    p["points"] = max(int(p.get("points", 0) or 0) - abzug, 0)
+                st.session_state.data["migrationen"] = erledigte_migrationen + ["siegerfoto_5ep"]
+                if speichere_daten(st.session_state.data):
+                    st.toast(f"Erledigt: Bei {len(abzug_liste)} Spielern wurden die Siegerfoto-EP umgerechnet.", icon="📸")
+                st.rerun()
     alle_trainings_ok = st.checkbox("Ich bin sicher, dass ALLE Trainingsdaten gelöscht werden sollen", key="confirm_del_all_training")
     if st.button("💥 Alle Trainingsdaten unwiderruflich löschen", type="secondary", disabled=not alle_trainings_ok):
         for p in st.session_state.data["players"]: p["training"] = []
