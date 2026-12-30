@@ -154,8 +154,9 @@ st.markdown("""
 
     /* Unterreiter eines Bereichs */
     .st-key-fca_unternav [data-testid="stElementContainer"], .st-key-fca_unternav .stRadio { width: 100% !important; }
+    [data-testid="stMain"] { overflow-x: hidden; }
     .st-key-fca_unternav div[role="radiogroup"] {
-        width: 100%; flex-wrap: nowrap; gap: 0 22px; overflow-x: auto; scrollbar-width: none;
+        position: relative; width: 100%; flex-wrap: nowrap; gap: 0 22px; overflow-x: auto; scrollbar-width: none;
         border-bottom: 1px solid var(--fca-linie);
     }
     .st-key-fca_unternav div[role="radiogroup"]::-webkit-scrollbar { display: none; }
@@ -186,6 +187,8 @@ st.markdown("""
         .fca-logo { width: 46px; height: 46px; }
         .fca-title { font-size: 1.4rem; }
         .fca-mode { display: none; }
+        /* Rechts unten liegt beim Hosting das Streamlit-Symbol: dort Platz lassen */
+        .st-key-fca_bereich { padding-right: 64px; }
         .block-container h3 { font-size: 1.35rem; }
     }
 </style>
@@ -2256,10 +2259,14 @@ def drehe_skizze_quer(formen):
         gedreht.append(s)
     return gedreht
 
+def _text_breite(text):
+    """Ungefähre Breite einer Board-Beschriftung (fette Arial, 15 px)."""
+    breiten = {" ": 4.5, "-": 5.5, ".": 4.5, ",": 4.5, "m": 13.5, "x": 8.5}
+    return sum(breiten.get(z, 8.8) for z in str(text)) + 2
+
 def _text_box(x, y, text):
     """Fläche, die eine Board-Beschriftung belegt (fette Schrift 15 px, beginnt 10 px links vom Punkt)."""
-    breite = 9 * len(text) + 2
-    return (x - 10, y - 8, x - 10 + breite, y + 8)
+    return (x - 10, y - 8, x - 10 + _text_breite(text), y + 8)
 
 def _boxen_der_elemente(formen):
     """Flächen aller Elemente außer Beschriftungen, damit Texte ihnen ausweichen können."""
@@ -2298,6 +2305,25 @@ def entzerre_beschriftungen(formen):
     for s in formen:
         if s.get("type") != "text":
             continue
+        # Feldmaße: nur auf freien Plätzen außerhalb des Spielfeldes, sonst ganz weglassen (stehen ja im Ablauf)
+        if "rand_orte" in s:
+            feld = s.pop("feld", None)
+            platz = None
+            for ox, oy in s.pop("rand_orte"):
+                box = _text_box(ox, oy, s["text"])
+                if box[0] < 2 or box[1] < 2 or box[2] > 548 or box[3] > 378:
+                    continue
+                if feld and _ueberlappung(box, (feld[0] - 3, feld[1] - 3, feld[2] + 3, feld[3] + 3)) > 0:
+                    continue
+                if all(_ueberlappung(box, b) == 0 for b in belegt):
+                    platz = (ox, oy)
+                    break
+            if platz:
+                s["x"], s["y"] = round(platz[0], 1), round(platz[1], 1)
+                belegt.append(_text_box(s["x"], s["y"], s["text"]))
+            else:
+                s["_weg"] = True
+            continue
         beste, beste_wert = None, None
         orte = [(s["x"], s["y"])] + [tuple(o) for o in s.pop("ersatz", [])]
         for (ox, oy), (dx, dy) in [(o, v) for v in versatz for o in orte]:
@@ -2313,6 +2339,7 @@ def entzerre_beschriftungen(formen):
         if beste:
             s["x"], s["y"] = round(beste[0], 1), round(beste[1], 1)
         belegt.append(_text_box(s["x"], s["y"], s["text"]))
+    formen[:] = [s for s in formen if not s.get("_weg")]
     return formen
 
 def entzerre_spieler(formen, mindestabstand=24):
@@ -2373,6 +2400,9 @@ def bereinige_board_skizze(formen, vorlage="Plain"):
                 eintrag = {"type": "text", "x": x, "y": y, "text": text, "color": farbe}
                 if isinstance(s.get("ersatz"), list):
                     eintrag["ersatz"] = [o for o in s["ersatz"] if isinstance(o, list) and len(o) == 2][:3]
+                if isinstance(s.get("rand_orte"), list):
+                    eintrag["rand_orte"] = [o for o in s["rand_orte"] if isinstance(o, list) and len(o) == 2][:20]
+                    eintrag["feld"] = s.get("feld")
                 sauber.append(eintrag)
         elif typ == "utensil" and s.get("uType") in SKIZZEN_UTENSILIEN:
             x, y = _skizzen_zahl(s.get("x"), 550), _skizzen_zahl(s.get("y"), 380)
@@ -2464,7 +2494,7 @@ def lese_pdf_skizze(datei_bytes):
 
     hoch = (fy1 - fy0) > (fx1 - fx0)
     if hoch:   # Board hochkant 380 x 550, wird später gedreht
-        bw, bh, ziel = 380, 550, (45, 70, 335, 480)
+        bw, bh, ziel = 380, 550, (45, 80, 335, 470)
     else:
         bw, bh, ziel = 550, 380, (80, 75, 470, 305)
 
@@ -2528,7 +2558,66 @@ def lese_pdf_skizze(datei_bytes):
             if abst <= 20 ** 2:
                 labels[idx] = (labels.get(idx, "") if labels.get(idx) in ("TW", "TR") else "") + text
 
+    # Pfeile: schwarze Linien/Kurven, an deren Ende eine Pfeilspitze sitzt
+    spitzen = []
+    for z in zeichnungen:
+        r = z["rect"]
+        typ = "".join(i[0] for i in z["items"])
+        if typ == "lll" and not z.get("color") and ist_grau_schwarz(z.get("fill")) and max(r.width, r.height) <= 8:
+            spitzen.append(((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2))
+
+    def im_feld(p):
+        return fx0 - 3 <= p[0] <= fx1 + 3 and fy0 - 3 <= p[1] <= fy1 + 3
+
+    pfeile = []
+    for z in zeichnungen:
+        typ = "".join(i[0] for i in z["items"])
+        if not (ist_grau_schwarz(z.get("color")) and (z.get("width") or 1) <= 1.5 and z["items"]) or z.get("fill"):
+            continue
+        if not (typ == "l" or (set(typ) <= {"l", "c"} and "c" in typ)):
+            continue
+        a = (z["items"][0][1].x, z["items"][0][1].y)
+        b = (z["items"][-1][-1].x, z["items"][-1][-1].y)
+        laenge = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+        if laenge < 6 or laenge > 0.9 * max(fx1 - fx0, fy1 - fy0) or not (im_feld(a) or im_feld(b)):
+            continue
+        def naechste_spitze(p):
+            return min((((p[0] - t[0]) ** 2 + (p[1] - t[1]) ** 2) ** 0.5 for t in spitzen), default=99)
+        if naechste_spitze(b) <= 7:
+            pass
+        elif naechste_spitze(a) <= 7:
+            a, b = b, a
+        else:
+            continue
+        gestrichelt = str(z.get("dashes", "[]")).strip()[:2] not in ("[]", "")
+        art, kontrolle = ("dashed" if gestrichelt else "line"), None
+        if "c" in typ:
+            # Wellenlinie (Dribbling/Lauf) -> gerader Laufweg. Nur ein echter Bogen wird zur Kurve.
+            punkte = [(p.x, p.y) for item in z["items"] for p in item[1:] if hasattr(p, "x")]
+            dx, dy = (b[0] - a[0]) / laenge, (b[1] - a[1]) / laenge
+            abw = [(px - a[0]) * dy - (py - a[1]) * dx for px, py in punkte]
+            deutlich = [d for d in abw if abs(d) > 1.5]
+            gleiche_seite = deutlich and (all(d > 0 for d in deutlich) or all(d < 0 for d in deutlich))
+            if gleiche_seite and max(abs(d) for d in deutlich) > 0.18 * laenge:
+                weit = max(punkte, key=lambda p: abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx))
+                kontrolle = (2 * weit[0] - (a[0] + b[0]) / 2, 2 * weit[1] - (a[1] + b[1]) / 2)
+                art = "curve"
+            else:
+                art = "dashed"
+        pfeile.append((art, a, b, kontrolle))
+
     formen = []
+    for art, a, b, kontrolle in pfeile:
+        (x1, y1), (x2, y2) = board(*a), board(*b)
+        laenge_board = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+        if laenge_board < 30 and laenge_board > 0:   # sehr kurze Pfeile verlängern, damit die Spitze sichtbar bleibt
+            faktor = 30 / laenge_board
+            x1, y1 = round(x2 - (x2 - x1) * faktor, 1), round(y2 - (y2 - y1) * faktor, 1)
+        if art == "curve":
+            cx, cy = board(*kontrolle)
+            formen.append({"type": "curve", "x0": x1, "y0": y1, "cx": cx, "cy": cy, "x2": x2, "y2": y2, "color": "#ffffff"})
+        else:
+            formen.append({"type": art, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "color": "#ffffff"})
     for cx, cy, quer, gross_tor in tore:
         x, y = board(cx, cy)
         art = ("largegoal" if gross_tor else "minigoal") + ("" if quer else "_v")
@@ -2538,7 +2627,7 @@ def lese_pdf_skizze(datei_bytes):
         formen.append({"type": "utensil", "uType": "cone", "x": x, "y": y})
     for ecke in ((fx0, fy0), (fx1, fy0), (fx0, fy1), (fx1, fy1)):
         x, y = board(*ecke)
-        if all(abs(x - f["x"]) > 12 or abs(y - f["y"]) > 12 for f in formen if f["uType"] == "cone"):
+        if all(abs(x - f["x"]) > 12 or abs(y - f["y"]) > 12 for f in formen if f.get("uType") == "cone"):
             formen.append({"type": "utensil", "uType": "cone", "x": x, "y": y})
     for cx, cy in baelle:
         x, y = board(cx, cy)
@@ -2560,25 +2649,25 @@ def lese_pdf_skizze(datei_bytes):
             if all(a != achse for _, a in masse):
                 masse.append((re.sub(r"(\d)\s*m$", r"\1 m", text), achse))
 
-    return {"hoch": hoch, "breite": bw, "hoehe": bh, "formen": formen, "masse": masse,
+    return {"hoch": hoch, "breite": bw, "hoehe": bh, "formen": formen, "masse": masse, "pfeile": len(pfeile),
             "anzahl": {"grosse_tore": sum(1 for t in tore if t[3]), "minitore": sum(1 for t in tore if not t[3]),
                        "spieler": len(spieler), "huetchen": len(huetchen), "baelle": len(baelle)}}
 
 def platziere_feldmasse(masse, hoch):
-    """Setzt Länge und Breite mittig an die Seitenlinien des fertigen (querformatigen) Boards.
-    Bei gedrehten Skizzen tauschen die Achsen. Die App schiebt die Texte danach frei, falls dort etwas steht."""
-    links, oben, rechts, unten = (70, 45, 480, 335) if hoch else (80, 75, 470, 305)
+    """Bereitet Länge und Breite für die Seitenlinien vor: mittig, sonst daneben, immer außerhalb des Spielfeldes.
+    Ist dort kein freier Platz, lässt die App das Maß in der Skizze weg (es steht dann nur im Ablauf)."""
+    links, oben, rechts, unten = (80, 45, 470, 335) if hoch else (80, 75, 470, 305)
     texte = []
     for text, achse in masse:
         waagerecht = (achse == "x") != hoch   # Maß verläuft im fertigen Board waagerecht
-        breite = 9 * len(text)
+        breite = _text_breite(text)
         mitte_x, mitte_y = (links + rechts) / 2 - breite / 2 + 10, (oben + unten) / 2
-        if waagerecht:   # oben, sonst unten
-            orte = [(mitte_x, max(oben - 14, 15)), (mitte_x, min(unten + 16, 362))]
-        else:            # rechts, sonst links
-            orte = [(rechts + 18, mitte_y), (max(links - 8 - breite + 10, 12), mitte_y)]
+        if waagerecht:   # über der oberen Linie, sonst unter der unteren
+            orte = [[mitte_x + dx, y] for y in (oben - 13, unten + 15) for dx in (0, -60, 60, -120, 120)]
+        else:            # neben der rechten Linie, sonst neben der linken
+            orte = [[x, mitte_y + dy] for x in (rechts + 14, links - 4 - breite + 10) for dy in (0, -40, 40, -80, 80)]
         texte.append({"type": "text", "x": round(orte[0][0], 1), "y": round(orte[0][1], 1), "text": text,
-                      "color": "#000000", "ersatz": [[round(a, 1), round(b, 1)] for a, b in orte[1:]]})
+                      "color": "#000000", "rand_orte": orte, "feld": [links, oben, rechts, unten]})
     return texte
 
 def pymupdf_verfuegbar():
@@ -2627,6 +2716,7 @@ TEXTE:
 - In "aufbau" UND "coaching" nennst du die Teams nach ihrer Farbe in der Skizze statt mit X und O:
   X wird zu "Gelb", O wird zu "Rot", mit Nummer z. B. X1 -> "Gelb 1", O2 -> "Rot 2", "die O" -> "die Roten".
   Weitere Teams heißen "Orange", "Blau" und "Braun" (Raute, Quadrat, Sechseck). TW bleibt TW, TR heißt "Trainer".
+  Spielernummern schreibst du immer tiefgestellt direkt an den Namen: "Gelb₁", "Rot₂", "TW₁" (Zeichen ₀₁₂₃₄₅₆₇₈₉).
 - "coaching": nur die Coaching-Punkte aus dem Abschnitt COACHING, als Spiegelstriche. Gibt es keinen Abschnitt COACHING,
   formuliere 2 bis 3 kurze Coaching-Punkte passend zum Ablauf.
 - Lass Copyright-Hinweis, QR-Code, Logo und Seitenzahlen weg.
@@ -2666,11 +2756,12 @@ Erlaubte Elemente (Farben als #rrggbb):
 - Stange: {{"type": "utensil", "uType": "pole", "x": 200, "y": 150}}
 - Minitor (ca. 40 Punkte breit): uType "minigoal" (Öffnung nach oben oder unten) oder "minigoal_v" (Öffnung nach links oder rechts)
 - Großes Tor (ca. 90 Punkte breit): uType "largegoal" (Öffnung nach oben oder unten) oder "largegoal_v" (Öffnung nach links oder rechts)
-- Pass / Ballweg (durchgezogener oder gepunkteter Pfeil): {{"type": "line", "x1": 100, "y1": 200, "x2": 250, "y2": 120, "color": "#ffffff"}}
-- Laufweg ohne Ball (gestrichelter Pfeil): {{"type": "dashed", "x1": ..., "y1": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
-- Dribbling (Wellenlinie mit Pfeil): {{"type": "curve", "x0": ..., "y0": ..., "cx": ..., "cy": ..., "x2": ..., "y2": ..., "color": "#ffffff"}} (cx/cy = Kontrollpunkt der Kurve, leicht seitlich versetzt)
-- Beschriftung, nur für Feldmaße (z. B. "20-25 m"), außen neben das Spielfeld: {{"type": "text", "x": ..., "y": ..., "text": "20-25 m", "color": "#000000"}}
-  Keine weiteren Texte, Spielernummern gehören ins "label". Die App schiebt Beschriftungen automatisch frei, falls sie etwas überdecken.
+- Pass / Ballweg (durchgezogener Pfeil): {{"type": "line", "x1": 100, "y1": 200, "x2": 250, "y2": 120, "color": "#ffffff"}}
+- Laufweg oder Dribbling (gestrichelter, gepunkteter oder gewellter Pfeil): {{"type": "dashed", "x1": ..., "y1": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
+  Eine Wellenlinie ist nur die Darstellung eines Laufs mit Ball: als GERADEN dashed-Pfeil von Start bis Pfeilspitze zeichnen.
+- Bogen: {{"type": "curve", "x0": ..., "y0": ..., "cx": ..., "cy": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
+  NUR wenn der Weg insgesamt deutlich im Bogen verläuft (z. B. Lauf um ein Hütchen, angeschnittener Pass), nie für Wellenlinien.
+- KEINE Texte in der Skizze: Spielernummern gehören ins "label", Feldmaße nur in den Ablauf-Text.
 Höchstens 100 Elemente. Gibt es keine Skizze, lass "formen" leer.
 """
     datei = {"mime_type": mime_type, "data": base64.b64encode(datei_bytes).decode("ascii")}
@@ -2678,25 +2769,18 @@ Höchstens 100 Elemente. Gibt es keine Skizze, lass "formen" leer.
     # Weg A: Vektor-PDF -> Tore, Spieler, Hütchen und Bälle exakt aus der PDF, die KI ergänzt nur die Pfeile
     vektor = lese_pdf_skizze(datei_bytes) if mime_type == "application/pdf" else None
     if vektor:
-        elemente = json.dumps(vektor["formen"], ensure_ascii=False, separators=(",", ":"))
-        prompt_vektor = prompt + f"""
+        prompt_vektor = prompt + """
 SKIZZE:
-Die Elemente der Skizze (Tore, Spieler, Hütchen, Bälle, Nummern) sind bereits exakt aus der PDF erkannt und auf ein Board
-umgerechnet, das {vektor["breite"]} breit und {vektor["hoehe"]} hoch ist (gleiche Ausrichtung wie die Skizze in der PDF, x nach rechts, y nach unten):
-{elemente}
-Ergänze in "formen" NUR die Pfeile aus der Skizze, in genau diesen Koordinaten:
-- Pass / Ballweg (durchgezogener oder gepunkteter Pfeil): {{"type": "line", "x1": ..., "y1": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
-- Laufweg ohne Ball (gestrichelter Pfeil): {{"type": "dashed", "x1": ..., "y1": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
-- Dribbling (Wellenlinie mit Pfeil): {{"type": "curve", "x0": ..., "y0": ..., "cx": ..., "cy": ..., "x2": ..., "y2": ..., "color": "#ffffff"}}
-Ein Pfeil beginnt direkt neben dem Spieler oder Trainer, von dem er ausgeht, und endet dort, wo die Pfeilspitze in der Skizze ist.
-Zeichne KEINE Spieler, Tore, Hütchen, Bälle oder Texte. Gibt es keine Pfeile, lass "formen" leer. "bestand" und "ausrichtung" kannst du weglassen.
+Die Skizze wird automatisch exakt aus der PDF übernommen. Lass "formen" leer, "bestand" und "ausrichtung" kannst du weglassen.
 """
         daten = _frage_uebung_ab(prompt_vektor, datei, api_key)
-        pfeile = [s for s in (daten.get("formen") or []) if isinstance(s, dict) and s.get("type") in ("line", "dashed", "curve")]
-        formen = vektor["formen"] + pfeile
+        formen = list(vektor["formen"])
         if vektor["hoch"]:
             formen = drehe_skizze_quer(formen)
         formen += platziere_feldmasse(vektor.get("masse", []), vektor["hoch"])
+        # Feldmaße immer auch im Ablauf
+        if vektor.get("masse") and "feld" not in str(daten.get("aufbau", "")).lower()[:200]:
+            daten["aufbau"] = "Feld: " + " x ".join(t for t, _ in vektor["masse"]) + "\n" + str(daten.get("aufbau", ""))
         return _baue_import_ergebnis(daten, formen, [], "pdf")
 
     # Weg B: Bild oder Bild-PDF -> die KI zählt und zeichnet alles selbst
@@ -2717,11 +2801,18 @@ Zeichne KEINE Spieler, Tore, Hütchen, Bälle oder Texte. Gibt es keine Pfeile, 
         except Exception:
             pass  # erster Versuch bleibt bestehen
 
-    formen = daten.get("formen") or []
+    formen = [f for f in (daten.get("formen") or []) if isinstance(f, dict) and f.get("type") != "text"]
     if str(daten.get("ausrichtung", "")).lower().startswith("hoch"):
         formen = drehe_skizze_quer(formen)
     quelle = "ki" if (mime_type != "application/pdf" or pymupdf_verfuegbar()) else "ki_ohne_pymupdf"
     return _baue_import_ergebnis(daten, formen, abweichungen, quelle)
+
+TIEFGESTELLT = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
+
+def nummern_tiefstellen(text):
+    """Schreibt Spielernummern tiefgestellt: "Gelb 1" / "Gelb1" -> "Gelb₁", "TW 2" -> "TW₂", "X1" -> "X₁"."""
+    return re.sub(r"\b(Gelb|Rot|Orange|Blau|Braun|TW|TR|X|O)\s?(\d{1,2})\b(?![.,]?\d|\s*(?:m\b|Min|Sek|%|x\b|-gegen))",
+                  lambda m: m.group(1) + m.group(2).translate(TIEFGESTELLT), str(text))
 
 def _baue_import_ergebnis(daten, formen, abweichungen, quelle):
     phase = daten.get("phase", "")
@@ -2732,8 +2823,8 @@ def _baue_import_ergebnis(daten, formen, abweichungen, quelle):
         "schwerpunkt": str(daten.get("schwerpunkt", "")).strip(),
         "spieler": str(daten.get("spieler", "")).strip(),
         "tw": tw if tw in TW_OPTIONEN else "Egal",
-        "aufbau": str(daten.get("aufbau", "")).strip(),
-        "coaching": str(daten.get("coaching", "")).strip(),
+        "aufbau": nummern_tiefstellen(str(daten.get("aufbau", "")).strip()),
+        "coaching": nummern_tiefstellen(str(daten.get("coaching", "")).strip()),
         "grafik": bereinige_board_skizze(formen, "Plain"),
         "warnungen": abweichungen,
         "skizze_quelle": quelle,
@@ -4119,6 +4210,11 @@ def berechne_fut_karte(p, stats):
     df_val = min(max(int(mixed_muster["DEF"] * skalierung), 1), 99)
     phy = min(max(int(mixed_muster["PHY"] * skalierung), 1), 99)
 
+    # Selbst verteilte Skillpunkte aus EP obendrauf (höchstens 99)
+    _bonus = skill_bonus(p)
+    pac, sho, pas = min(pac + _bonus["PAC"], 99), min(sho + _bonus["SHO"], 99), min(pas + _bonus["PAS"], 99)
+    dri, df_val, phy = min(dri + _bonus["DRI"], 99), min(df_val + _bonus["DEF"], 99), min(phy + _bonus["PHY"], 99)
+
     # 4. Gesamt-Rating (OVR) berechnen
     ovr = int((pac + sho + pas + dri + df_val + phy) / 6)
     pos_main = p["positions"][0] if p["positions"] else "ZM"
@@ -4402,6 +4498,22 @@ def gesamt_ep(spieler):
     """Gespeicherte EP (Challenges, Quiz, Siegerfotos) plus EP aus der Anwesenheit."""
     return int(spieler.get("points", 0) or 0) + anwesenheits_ep(spieler)
 
+# EP-Verteilung durch die Spieler (von Pascal am 30.12.2026 freigegeben).
+# Pro Spieler zwei Felder: "skill_bonus" (Punkte je Skill) und "ep_verteilt" (schon eingelöste EP).
+# Eine bestätigte Verteilung ist endgültig. Das Level hängt weiter an allen verdienten EP.
+EP_PRO_SKILLPUNKT = 10
+SKILL_SCHLUESSEL = ["PAC", "SHO", "PAS", "DRI", "DEF", "PHY"]
+
+def skill_bonus(spieler):
+    """Von Spieler selbst verteilte Bonuspunkte je Skill (fehlt das Feld, überall 0)."""
+    bonus = spieler.get("skill_bonus") or {}
+    return {k: int(bonus.get(k, 0) or 0) for k in SKILL_SCHLUESSEL}
+
+def freie_skillpunkte(spieler):
+    """Wie viele Skillpunkte der Spieler noch verteilen kann."""
+    frei_ep = gesamt_ep(spieler) - int(spieler.get("ep_verteilt", 0) or 0)
+    return max(frei_ep // EP_PRO_SKILLPUNKT, 0)
+
 def anwesenheits_serie(termine_sortiert):
     """(aktuelle Serie, längste Serie): Termine in Folge dabei."""
     aktuell = laengste = lauf = 0
@@ -4472,16 +4584,19 @@ st.markdown(f"""
 # --- NAVIGATION: 5 Bereiche (unten bzw. oben am Computer) + Unterreiter ---
 # Die Reiter-Namen (mit Emoji) bleiben intern gleich, damit alle Seiten unverändert funktionieren.
 # Angezeigt werden sie ohne Emoji.
+# Die Reihenfolge hier ist auch die Reihenfolge der Unterreiter.
+# Jeder sieht nur die Seiten, die er nutzen darf (Spieler: Start, Team, Termine, Spiele, Training;
+# Trainer: Team, Termine, Spiele, Training, Kader; Eltern: Team, Termine, Spiele, Training).
 TAB_BEREICH = {
     "🏠 Mein Bereich": "Start",
-    "📊 Übersicht": "Team", "📜 Team-DNA": "Team", "📐 Standards": "Team", "🔍 Spieler-Profile": "Team",
+    "📊 Übersicht": "Team", "🔍 Spieler-Profile": "Team", "📜 Team-DNA": "Team", "📐 Standards": "Team",
     "📅 Termine": "Termine",
-    "📖 Spielübersicht": "Spiele", "🏆 Liga-Zentrale": "Spiele", "🎥 Videoanalyse": "Spiele", "🎮 Challenge & Quiz": "Spiele",
-    "🏃‍♂️ Kader": "Trainer", "⚽ Spiel loggen": "Trainer", "🤖 KI Twin-Teams": "Trainer",
-    "📥 Import (SpielerPlus)": "Trainer", "📋 Trainingsplaner": "Trainer",
+    "📖 Spielübersicht": "Spiele", "⚽ Spiel loggen": "Spiele", "🤖 KI Twin-Teams": "Spiele", "🏆 Liga-Zentrale": "Spiele",
+    "📋 Trainingsplaner": "Training", "🎮 Challenge & Quiz": "Training", "🎥 Videoanalyse": "Training",
+    "🏃‍♂️ Kader": "Kader", "📥 Import (SpielerPlus)": "Kader",
 }
 BEREICH_ICON = {"Start": ":material/home:", "Team": ":material/groups:", "Termine": ":material/calendar_month:",
-                "Spiele": ":material/emoji_events:", "Trainer": ":material/sports:"}
+                "Spiele": ":material/emoji_events:", "Training": ":material/sports:", "Kader": ":material/badge:"}
 
 def tab_anzeigename(tab):
     """Reiter-Name ohne Emoji, z. B. '📊 Übersicht' -> 'Übersicht'."""
@@ -4497,7 +4612,7 @@ with st.container(key="fca_bereich"):
                                   horizontal=True, label_visibility="collapsed",
                                   format_func=lambda b: f"{BEREICH_ICON[b]} {b}", key=f"fca_bereich_{nav_suffix}")
 
-bereich_tabs = [t for t in available_tabs if TAB_BEREICH.get(t) == gewaehlter_bereich]
+bereich_tabs = [t for t in TAB_BEREICH if TAB_BEREICH[t] == gewaehlter_bereich and t in available_tabs]
 if len(bereich_tabs) > 1:
     with st.container(key="fca_unternav"):
         selected_tab = st.radio("Seite", options=bereich_tabs,
@@ -4600,6 +4715,48 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
         zeige_html(meine_fut["card_html"], height=380, auto_hoehe=True)
     with f_radar:
         zeige_fut_radar(ich, meine_fut)
+
+    # EP auf die eigenen Skills verteilen (einmal bestätigt, nicht mehr änderbar)
+    frei = freie_skillpunkte(ich)
+    mein_bonus = skill_bonus(ich)
+    with st.expander(f"⭐ EP auf deine Skills verteilen ({frei} {'Punkt' if frei == 1 else 'Punkte'} frei)", expanded=frei > 0):
+        st.caption(f"Je {EP_PRO_SKILLPUNKT} EP bekommst du 1 Skillpunkt. Dein Level bleibt dabei gleich. "
+                   "Achtung: Eine bestätigte Verteilung ist endgültig und lässt sich nicht mehr ändern.")
+        if any(mein_bonus.values()):
+            st.markdown("**Schon verteilt:** " + ", ".join(
+                f"{lbl} +{mein_bonus[k]}" for k, lbl in zip(SKILL_SCHLUESSEL, meine_fut["labels"]) if mein_bonus[k]))
+        if frei <= 0:
+            noch_ep = EP_PRO_SKILLPUNKT - (gesamt_ep(ich) - int(ich.get("ep_verteilt", 0) or 0))
+            st.info(f"Gerade keine freien Punkte. Noch {max(noch_ep, 1)} EP bis zum nächsten Skillpunkt.")
+        else:
+            with st.form(f"ep_verteilen_{sid}"):
+                ep_spalten = st.columns(3)
+                auswahl = {}
+                for i, (k, lbl, wert) in enumerate(zip(SKILL_SCHLUESSEL, meine_fut["labels"], meine_fut["werte"])):
+                    auswahl[k] = ep_spalten[i % 3].number_input(f"{lbl} (jetzt {wert})", min_value=0,
+                                                                max_value=max(min(frei, 99 - int(wert)), 0), value=0, step=1,
+                                                                key=f"ep_{k}_{sid}")
+                endgueltig = st.checkbox("Mir ist klar: Diese Verteilung kann ich nicht mehr ändern.", key=f"ep_ok_{sid}")
+                if st.form_submit_button("✅ Verteilung endgültig bestätigen", type="primary"):
+                    summe = sum(int(v) for v in auswahl.values())
+                    if summe == 0:
+                        st.error("Du hast noch keine Punkte verteilt.")
+                    elif summe > freie_skillpunkte(ich):
+                        st.error(f"Du hast {summe} Punkte gewählt, frei sind aber nur {freie_skillpunkte(ich)}.")
+                    elif not endgueltig:
+                        st.error("Bitte bestätige zuerst das Häkchen.")
+                    else:
+                        neuer_bonus = skill_bonus(ich)
+                        for k, v in auswahl.items():
+                            neuer_bonus[k] += int(v)
+                        ich["skill_bonus"] = neuer_bonus
+                        ich["ep_verteilt"] = int(ich.get("ep_verteilt", 0) or 0) + summe * EP_PRO_SKILLPUNKT
+                        if speichere_daten(st.session_state.data):
+                            st.toast(f"⭐ {summe} Skillpunkte verteilt!", icon="✅")
+                        for k in SKILL_SCHLUESSEL:
+                            st.session_state.pop(f"ep_{k}_{sid}", None)
+                        st.session_state.pop(f"ep_ok_{sid}", None)
+                        st.rerun()
 
     # Serie, Siegerfotos und Formkurve
     vergangene = vergangene_termine_sortiert(ich)
@@ -5128,6 +5285,10 @@ if selected_tab == "🔍 Spieler-Profile" and is_trainer:
             else: st.caption("Noch keine Spezial-Badges freigeschaltet.")
             _ep_gesamt = gesamt_ep(p)
             st.info(f"**Alsterbrüder-Rang:** {berechne_level(_ep_gesamt)} (`{_ep_gesamt} EP`, davon {anwesenheits_ep(p)} aus Trainings)")
+            _p_bonus = skill_bonus(p)
+            if any(_p_bonus.values()):
+                st.caption("⭐ Selbst verteilte Skillpunkte: " + ", ".join(f"{k} +{v}" for k, v in _p_bonus.items() if v)
+                           + f" ({int(p.get('ep_verteilt', 0) or 0)} EP eingelöst)")
             if is_trainer:
                 with st.expander("🧮 EP-Berechnung im Detail (nur Trainer)"):
                     st.dataframe(pd.DataFrame(ep_aufschluesselung(p)), hide_index=True, use_container_width=True,
@@ -5681,7 +5842,8 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
             return ""
         return verschluessele_pin(wert)
     kader_liste = []
-    for p in st.session_state.data["players"]:
+    # Trainer stehen nicht in der Kader-Tabelle, sondern weiter unten in einer eigenen Liste
+    for p in [x for x in st.session_state.data["players"] if x.get("role", "Spieler") == "Spieler"]:
         pos = p.get("positions", [])
         kader_liste.append({
             "ID": str(p["id"]), "Nr.": int(p.get("number", "")) if str(p.get("number", "")).isdigit() else None, 
@@ -5695,8 +5857,18 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
             "PIN": PIN_ANZEIGE_GESETZT if p.get("pin") else ""
         })
     kader_df = pd.DataFrame(kader_liste)
-    if not kader_df.empty: kader_df = kader_df.sort_values(by="Nr.", na_position="last").reset_index(drop=True)
-    
+    # Sortierung wählbar machen (Klick auf die Spaltenköpfe geht nicht, weil man in der Tabelle Zeilen hinzufügen kann)
+    sortier_spalten = [s for s in kader_df.columns if s not in ("ID", "PIN")] if not kader_df.empty else ["Nr."]
+    sort_c1, sort_c2 = st.columns([3, 1])
+    sortier_spalte = sort_c1.selectbox("Sortieren nach", sortier_spalten, index=sortier_spalten.index("Nr.") if "Nr." in sortier_spalten else 0, key="kader_sortier_spalte")
+    sortier_absteigend = sort_c2.toggle("Absteigend", value=False, key="kader_sortier_absteigend")
+    if not kader_df.empty:
+        kader_df = kader_df.sort_values(
+            by=sortier_spalte, ascending=not sortier_absteigend, na_position="last",
+            key=(lambda spalte: spalte.str.lower()) if kader_df[sortier_spalte].dtype == object else None
+        ).reset_index(drop=True)
+    st.caption("Hinweis: Erst sortieren, dann bearbeiten. Ein Wechsel der Sortierung verwirft noch nicht gespeicherte Änderungen.")
+
     editiertes_kader = st.data_editor(kader_df, hide_index=True, column_config={
         "ID": None, "Rolle": st.column_config.SelectboxColumn(options=["Spieler", "Trainer"], required=True), 
         "Nr.": st.column_config.NumberColumn("Nr.", format="%d"), 
@@ -5709,8 +5881,36 @@ if selected_tab == "🏃‍♂️ Kader" and is_trainer:
         "PIN": st.column_config.TextColumn("PIN (Login)", max_chars=10, help="Neue PIN eintippen, um sie zu ändern. '🔒 gesetzt' heißt: PIN ist hinterlegt (verschlüsselt). Feld leeren = PIN löschen.")
     }, num_rows="dynamic", use_container_width=True)
     
+    st.caption("Wer in der Spalte **Rolle** auf „Trainer“ gesetzt wird, verschwindet nach dem Speichern aus dem Kader und aus allen Statistiken.")
+
+    trainer_liste = [{"ID": str(p["id"]), "Name": p["name"], "Rolle": "Trainer"}
+                     for p in st.session_state.data["players"] if p.get("role", "Spieler") != "Spieler"]
+    with st.expander(f"🧑‍🏫 Trainer ({len(trainer_liste)}): nicht im Kader, in keiner Statistik und beim SpielerPlus-Import ignoriert"):
+        if trainer_liste:
+            st.caption("Um jemanden wieder als Spieler zu führen: Rolle auf „Spieler“ stellen und unten speichern.")
+            editierte_trainer = st.data_editor(pd.DataFrame(trainer_liste), hide_index=True, disabled=["ID"], column_config={
+                "ID": None, "Rolle": st.column_config.SelectboxColumn(options=["Spieler", "Trainer"], required=True)
+            }, use_container_width=True, key="kader_trainer_editor")
+        else:
+            editierte_trainer = pd.DataFrame(columns=["ID", "Name", "Rolle"])
+            st.caption("Noch keine Trainer hinterlegt.")
+
     if st.button("💾 Alle Änderungen im Kader speichern", type="primary"):
         neuer_kader = []
+        # Trainer aus der eigenen Liste übernehmen (Name und Rolle können dort geändert werden)
+        for _, t_row in editierte_trainer.iterrows():
+            t_orig = next((p for p in st.session_state.data["players"] if str(p["id"]) == str(t_row["ID"])), None)
+            if not t_orig:
+                continue
+            if str(t_row["Name"]).strip():
+                t_orig["name"] = str(t_row["Name"]).strip()
+            t_orig["role"] = str(t_row["Rolle"])
+            if t_orig["role"] == "Spieler":
+                # Zurück zum Spieler: fehlende Startwerte ergänzen, damit die Karte funktioniert
+                if not t_orig.get("positions"): t_orig["positions"] = ["ZM"]
+                for feld, standard in (("base_pac", 75), ("base_sho", 60), ("base_pas", 65), ("base_dri", 70), ("base_def", 55), ("base_phy", 65)):
+                    t_orig.setdefault(feld, standard)
+            neuer_kader.append(t_orig)
         for index, row in editiertes_kader.iterrows():
             row_id, pos_liste = row.get("ID"), []
             for col in ["Prio 1", "Prio 2", "Prio 3", "Prio 4", "Prio 5"]:
@@ -6188,13 +6388,19 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
             
             # Alle einzigartigen Namen aus der CSV holen
             csv_namen = df_import[name_sp].astype(str).str.strip().unique().tolist()
-            db_spieler_namen = sorted([p["name"] for p in st.session_state.data["players"]])
+            TRAINER_OPTION = "🧑‍🏫 Trainer (nicht importieren)"
+            db_spieler_namen = sorted([p["name"] for p in st.session_state.data["players"] if p.get("role", "Spieler") == "Spieler"])
+            db_trainer_namen = {p["name"].lower() for p in st.session_state.data["players"] if p.get("role", "Spieler") != "Spieler"}
             
             mapping_daten = []
             for csv_name in csv_namen:
-                # Versuch einer automatischen Zuordnung (Case-Insensitive)
-                match = next((db_n for db_n in db_spieler_namen if db_n.lower() == csv_name.lower()), "➕ Als neuen Spieler anlegen")
+                # Versuch einer automatischen Zuordnung (Case-Insensitive); bekannte Trainer werden automatisch herausgefiltert
+                if csv_name.lower() in db_trainer_namen:
+                    match = TRAINER_OPTION
+                else:
+                    match = next((db_n for db_n in db_spieler_namen if db_n.lower() == csv_name.lower()), "➕ Als neuen Spieler anlegen")
                 mapping_daten.append({"Name in CSV": csv_name, "Zuordnung in App": match})
+            st.caption("Trainer bitte auf „🧑‍🏫 Trainer (nicht importieren)“ stellen. Die App merkt sich das und filtert sie beim nächsten Import automatisch heraus.")
             
             mapping_df = pd.DataFrame(mapping_daten)
             
@@ -6206,7 +6412,7 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
                 column_config={
                     "Zuordnung in App": st.column_config.SelectboxColumn(
                         "Verknüpfen mit...",
-                        options=["➕ Als neuen Spieler anlegen", "❌ Ignorieren (Nicht importieren)"] + db_spieler_namen,
+                        options=["➕ Als neuen Spieler anlegen", TRAINER_OPTION, "❌ Ignorieren (Nicht importieren)"] + db_spieler_namen,
                         required=True
                     )
                 },
@@ -6218,11 +6424,21 @@ if selected_tab == "📥 Import (SpielerPlus)" and is_trainer:
 
             if st.button("💾 Daten jetzt verarbeiten", type="primary"):
                 imp = 0
+                # Als Trainer markierte Namen merken (Rolle „Trainer“), damit sie künftig automatisch herausgefiltert werden
+                for csv_name, ziel in mapping_dict.items():
+                    if ziel != TRAINER_OPTION:
+                        continue
+                    vorhanden = next((x for x in st.session_state.data["players"] if x["name"].lower() == csv_name.lower()), None)
+                    if vorhanden:
+                        vorhanden["role"] = "Trainer"
+                        vorhanden["positions"] = []
+                    else:
+                        st.session_state.data["players"].append({"id": max([x["id"] for x in st.session_state.data["players"]]+[0])+1, "name": csv_name, "role": "Trainer", "number": "", "positions": [], "training": [], "matches": [], "pin": "", "video_url": "", "video_notes": "", "points": 0, "completed_challenges": [], "solved_quizzes": []})
                 for index, row in df_import.iterrows():
                     p_n_csv = str(row[name_sp]).strip()
                     ziel_name = mapping_dict.get(p_n_csv, "❌ Ignorieren (Nicht importieren)")
                     
-                    if ziel_name == "❌ Ignorieren (Nicht importieren)":
+                    if ziel_name in ("❌ Ignorieren (Nicht importieren)", TRAINER_OPTION):
                         continue
                         
                     p_t = str(row[tail_sp]).strip().lower()
