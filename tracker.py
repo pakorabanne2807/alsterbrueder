@@ -3020,7 +3020,7 @@ def pruefe_pin(gespeichert, eingabe):
 # Beim Laden ergänzt lade_daten() diese Felder automatisch wieder; es gehen keine Daten verloren.
 JSONBIN_LIMIT_KB = 100      # Größenlimit je Speicherplatz im JSONBin Free-Plan
 CLOUD_KOMPRIMIEREN = True    # True = zusätzlich gepackt speichern (ca. 90 % kleiner), von Pascal am 17.12.2026 freigegeben
-LEERE_SPIELER_FELDER = {"video_url": "", "video_notes": "", "completed_challenges": [], "solved_quizzes": [], "pin": "", "videos": []}
+LEERE_SPIELER_FELDER = {"video_url": "", "video_notes": "", "completed_challenges": [], "solved_quizzes": [], "pin": "", "videos": [], "bonus_ep": []}
 
 def bereite_cloud_daten(data):
     """Kopie der Daten ohne leere Standardfelder (nur für die Cloud)."""
@@ -4491,12 +4491,24 @@ def ep_aufschluesselung(spieler):
     rest = gespeichert - ch_ep - q_ep - fotos * SIEGERFOTO_EP
     if rest:
         zeilen.append({"Quelle": "❔ Sonstige/Rest", "Berechnung": "nicht eindeutig zuzuordnen (z. B. gelöschte Aufgaben, später geänderte Punkte)", "EP": rest})
-    zeilen.append({"Quelle": "Σ Gesamt", "Berechnung": f"{gespeichert} gespeichert + {anwesenheits_ep(spieler)} aus Trainings", "EP": gesamt_ep(spieler)})
+    for b in bonus_ep_eintraege(spieler):
+        zeilen.append({"Quelle": f"🎁 Bonus vom Trainer ({normalisiere_datum(b.get('datum')) or b.get('datum', '')})",
+                       "Berechnung": str(b.get("grund", "")), "EP": int(b.get("ep", 0) or 0)})
+    _bonus_text = f" + {bonus_ep_summe(spieler)} Bonus vom Trainer" if bonus_ep_summe(spieler) else ""
+    zeilen.append({"Quelle": "Σ Gesamt", "Berechnung": f"{gespeichert} gespeichert + {anwesenheits_ep(spieler)} aus Trainings{_bonus_text}", "EP": gesamt_ep(spieler)})
     return zeilen
 
+# Bonus-EP vom Trainer mit Grund (von Pascal am 30.12.2026 freigegeben).
+# Pro Spieler eine Liste "bonus_ep" mit Einträgen {"datum": "JJJJ-MM-TT", "ep": Zahl, "grund": Text}.
+def bonus_ep_eintraege(spieler):
+    return [b for b in (spieler.get("bonus_ep") or []) if isinstance(b, dict)]
+
+def bonus_ep_summe(spieler):
+    return sum(int(b.get("ep", 0) or 0) for b in bonus_ep_eintraege(spieler))
+
 def gesamt_ep(spieler):
-    """Gespeicherte EP (Challenges, Quiz, Siegerfotos) plus EP aus der Anwesenheit."""
-    return int(spieler.get("points", 0) or 0) + anwesenheits_ep(spieler)
+    """Gespeicherte EP (Challenges, Quiz, Siegerfotos), EP aus der Anwesenheit und Bonus-EP vom Trainer."""
+    return int(spieler.get("points", 0) or 0) + anwesenheits_ep(spieler) + bonus_ep_summe(spieler)
 
 # EP-Verteilung durch die Spieler (von Pascal am 30.12.2026 freigegeben).
 # Pro Spieler zwei Felder: "skill_bonus" (Punkte je Skill) und "ep_verteilt" (schon eingelöste EP).
@@ -4791,6 +4803,11 @@ if selected_tab == "🏠 Mein Bereich" and logged_in_player:
                     text=f"Level: noch {schwelle - punkte} EP bis {name} ({punkte} von {schwelle} EP)")
     else:
         st.progress(1.0, text=f"Level: höchste Stufe erreicht, {LEVEL_STUFEN[-1][1]} ({punkte} EP) 👑")
+    meine_boni = bonus_ep_eintraege(ich)
+    if meine_boni:
+        with st.expander(f"🎁 Bonus-EP vom Trainer ({bonus_ep_summe(ich)} EP)"):
+            for _b in sorted(meine_boni, key=lambda x: str(x.get("datum", "")), reverse=True):
+                st.markdown(f"{normalisiere_datum(_b.get('datum')) or _b.get('datum', '')} · **+{int(_b.get('ep', 0) or 0)} EP** · {esc(str(_b.get('grund', '')))}")
     quote = meine_stats["Beteiligung"]
     club_ziel = naechste_stufe(quote, CLUB_STUFEN)
     if club_ziel:
@@ -5291,7 +5308,7 @@ if selected_tab == "🔍 Spieler-Profile" and is_trainer:
             st.info(f"**Alsterbrüder-Rang:** {berechne_level(_ep_gesamt)} (`{_ep_gesamt} EP`, davon {anwesenheits_ep(p)} aus Trainings)")
             _p_bonus = skill_bonus(p)
             if any(_p_bonus.values()):
-                st.caption("⭐ Selbst verteilte Skillpunkte: " + ", ".join(f"{SKILL_ANZEIGE[k]} +{v}" for k, v in _p_bonus.items() if v)
+                st.caption("⭐ Verteilte Skillpunkte: " + ", ".join(f"{SKILL_ANZEIGE[k]} +{v}" for k, v in _p_bonus.items() if v)
                            + f" ({int(p.get('ep_verteilt', 0) or 0)} EP eingelöst)")
             if is_trainer:
                 with st.expander("🧮 EP-Berechnung im Detail (nur Trainer)"):
@@ -5299,6 +5316,68 @@ if selected_tab == "🔍 Spieler-Profile" and is_trainer:
                                  column_config={"EP": st.column_config.NumberColumn("EP", format="%d")})
                     st.caption("Anwesenheits-EP zählen nur Trainings (keine Spiele, keine Events): Jedes besuchte Training zählt mit der Trainingsquote, die der Spieler an dem Tag hatte. "
                                "Challenges und Quiz sind mit ihren aktuellen Punkten aus dem Katalog bewertet.")
+
+                # Bonus-EP mit Grund vergeben (z. B. spontan nach einem Training)
+                _pid_b = str(p["id"])
+                with st.expander(f"🎁 Bonus-EP vergeben (nur Trainer) · bisher {bonus_ep_summe(p)} EP"):
+                    with st.form(f"bonus_ep_form_{_pid_b}", clear_on_submit=True):
+                        _b1, _b2 = st.columns([1, 2])
+                        _b_ep = _b1.number_input("EP", min_value=1, max_value=100, value=5, step=1)
+                        _b_datum = _b2.date_input("Datum", value=jetzt_hamburg().date(), format="DD.MM.YYYY")
+                        _b_grund = st.text_input("Grund (Pflichtfeld)", placeholder="z. B. Super Einsatz im Training", max_chars=120)
+                        if st.form_submit_button("🎁 EP vergeben", type="primary"):
+                            if not _b_grund.strip():
+                                st.error("Bitte einen Grund eintragen.")
+                            else:
+                                p.setdefault("bonus_ep", []).append({"datum": _b_datum.strftime("%Y-%m-%d"), "ep": int(_b_ep), "grund": _b_grund.strip()})
+                                if speichere_daten(st.session_state.data):
+                                    st.toast(f"🎁 {int(_b_ep)} EP für {p['name']} gespeichert.", icon="✅")
+                                st.rerun()
+                    _b_liste = bonus_ep_eintraege(p)
+                    if _b_liste:
+                        st.markdown("**Bisherige Bonus-EP:**")
+                        for _b_idx, _b in sorted(enumerate(_b_liste), key=lambda x: str(x[1].get("datum", "")), reverse=True):
+                            _bc1, _bc2 = st.columns([4, 1])
+                            _bc1.markdown(f"{normalisiere_datum(_b.get('datum')) or _b.get('datum', '')} · **+{int(_b.get('ep', 0) or 0)} EP** · {esc(str(_b.get('grund', '')))}")
+                            if bestaetige_loeschen(f"del_bonus_{_pid_b}_{_b_idx}", "🗑️", _bc2):
+                                p["bonus_ep"].remove(_b)
+                                if speichere_daten(st.session_state.data):
+                                    st.toast("Bonus-EP gelöscht.", icon="🗑️")
+                                st.rerun()
+
+                # Skillpunkte durch den Trainer verteilen, umverteilen oder zurückgeben
+                _t_bonus = skill_bonus(p)
+                _t_vergeben = sum(_t_bonus.values())
+                _t_frei = freie_skillpunkte(p)
+                _t_max = _t_vergeben + _t_frei
+                _pid = str(p["id"])
+                with st.expander(f"⭐ Skillpunkte verwalten (nur Trainer) · {_t_vergeben} vergeben, {_t_frei} frei"):
+                    st.caption(f"Hier stellst du die Bonuspunkte je Skill direkt ein (je {EP_PRO_SKILLPUNKT} EP = 1 Punkt). "
+                               f"Höher setzen verteilt freie Punkte, niedriger setzen gibt sie dem Spieler zurück, sodass er sie selbst neu verteilen kann. "
+                               f"Insgesamt sind höchstens {_t_max} Punkte möglich.")
+                    with st.form(f"trainer_ep_{_pid}"):
+                        _t_spalten = st.columns(3)
+                        _t_neu = {}
+                        for i, (k, lbl, wert) in enumerate(zip(SKILL_SCHLUESSEL, fut["labels"], fut["werte"])):
+                            _t_neu[k] = _t_spalten[i % 3].number_input(f"{lbl} (Karte jetzt {wert}, Bonus {_t_bonus[k]})", min_value=0,
+                                                                         max_value=max(_t_max, _t_bonus[k]), value=_t_bonus[k], step=1,
+                                                                         key=f"t_ep_{k}_{_pid}")
+                        _t_b1, _t_b2 = st.columns(2)
+                        _t_speichern = _t_b1.form_submit_button("💾 Skillpunkte speichern", type="primary")
+                        _t_alles_zurueck = _t_b2.form_submit_button("↩️ Alle Punkte dem Spieler zurückgeben")
+                    if _t_speichern or _t_alles_zurueck:
+                        _t_ziel = {k: 0 for k in SKILL_SCHLUESSEL} if _t_alles_zurueck else {k: int(v) for k, v in _t_neu.items()}
+                        _t_summe = sum(_t_ziel.values())
+                        if _t_summe > _t_max:
+                            st.error(f"Das sind {_t_summe} Punkte, möglich sind höchstens {_t_max}.")
+                        else:
+                            p["skill_bonus"] = _t_ziel
+                            p["ep_verteilt"] = _t_summe * EP_PRO_SKILLPUNKT
+                            if speichere_daten(st.session_state.data):
+                                st.toast(f"⭐ Skillpunkte von {p['name']} gespeichert ({_t_summe} vergeben).", icon="✅")
+                            for k in SKILL_SCHLUESSEL:
+                                st.session_state.pop(f"t_ep_{k}_{_pid}", None)
+                            st.rerun()
 
         with c_right:
             st.markdown("### Skill-Profile vs. Team-Durchschnitt")
